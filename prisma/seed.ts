@@ -8,8 +8,10 @@ import {
   TransactionType,
   PayoutStatus,
   PurchaseStatus,
+  PrintOrderStatus,
 } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { TECHNICAL_FLATS_BY_SLUG } from "../src/types/marketplace";
 
 const prisma = new PrismaClient();
 
@@ -21,6 +23,8 @@ async function main() {
   console.log("🌱 Starting Dooz database seeding...");
 
   // 1. Clean existing records in reverse dependency order (idempotency)
+  await prisma.customPatternRequest.deleteMany();
+  await prisma.printOrder.deleteMany();
   await prisma.review.deleteMany();
   await prisma.purchase.deleteMany();
   await prisma.walletTransaction.deleteMany();
@@ -211,26 +215,7 @@ async function main() {
   console.log("✅ Created 3 Client Profiles with Anatomical Defect Tags");
 
   // =========================================================================
-  // 4. Sample Technical Flat Vectors (SVG strings)
-  // =========================================================================
-  const sampleFlatSvgFront = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" width="100%" height="100%">
-    <rect width="100%" height="100%" fill="#F8FAFC"/>
-    <path d="M140,80 L200,120 L260,80 L310,130 L270,160 L280,340 L120,340 L130,160 L90,130 Z" fill="#FFFFFF" stroke="#0F172A" stroke-width="2.5"/>
-    <path d="M200,120 L200,340" stroke="#0F172A" stroke-width="1.5" stroke-dasharray="4,4"/>
-    <circle cx="200" cy="180" r="3" fill="#0F172A"/>
-    <circle cx="200" cy="220" r="3" fill="#0F172A"/>
-    <circle cx="200" cy="260" r="3" fill="#0F172A"/>
-  </svg>`;
-
-  const sampleFlatSvgBack = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" width="100%" height="100%">
-    <rect width="100%" height="100%" fill="#F8FAFC"/>
-    <path d="M140,80 Q200,90 260,80 L310,130 L270,160 L280,340 L120,340 L130,160 L90,130 Z" fill="#FFFFFF" stroke="#0F172A" stroke-width="2.5"/>
-    <path d="M200,85 L200,340" stroke="#0F172A" stroke-width="2"/>
-    <path d="M160,200 L160,260 M240,200 L240,260" stroke="#64748B" stroke-width="1.5"/>
-  </svg>`;
-
-  // =========================================================================
-  // 5. 8 Realistic Persian Marketplace Patterns
+  // 4. 8 Realistic Persian Marketplace Patterns (with 8 Distinct Front/Back SVGs)
   // =========================================================================
   const patternsData = [
     {
@@ -243,11 +228,14 @@ async function main() {
       fitType: FitType.CLASSIC,
       difficulty: Difficulty.ADVANCED,
       price: 350000,
+      printEnabled: true,
+      printAddonPrice: 155000,
+      supportedSizes: ["36", "38", "40", "42", "44", "46"],
+      hasSeamAllowance: true,
+      fileFormats: ["A4_PDF", "A0_PDF", "SVG", "DXF"],
+      isVerified: true,
       coverImage: "/images/patterns/classic-tailored-blazer-coat.svg",
-      galleryImages: [
-        "https://images.unsplash.com/photo-1548883354-7622d03aca27?w=800",
-        "https://images.unsplash.com/photo-1539109136881-3be0616acf4b?w=800",
-      ],
+      galleryImages: ["/images/patterns/classic-tailored-blazer-coat.svg"],
       fabricRequirements: {
         recommendedFabrics: ["کرپ باربی", "فاستونی پشمی لطیف", "کتان ترک"],
         bolt150cmLengthMeters: 2.2,
@@ -307,8 +295,14 @@ async function main() {
       fitType: FitType.TIGHT,
       difficulty: Difficulty.ADVANCED,
       price: 420000,
+      printEnabled: true,
+      printAddonPrice: 160000,
+      supportedSizes: ["36", "38", "40", "42", "44", "46"],
+      hasSeamAllowance: true,
+      fileFormats: ["A4_PDF", "A0_PDF", "SVG", "DXF"],
+      isVerified: true,
       coverImage: "/images/patterns/princess-seam-evening-dress.svg",
-      galleryImages: ["https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?w=800"],
+      galleryImages: ["/images/patterns/princess-seam-evening-dress.svg"],
       fabricRequirements: {
         recommendedFabrics: ["ساتن آمریکایی", "کرپ کنزو", "میکادو"],
         bolt150cmLengthMeters: 2.8,
@@ -361,8 +355,14 @@ async function main() {
       fitType: FitType.LOOSE,
       difficulty: Difficulty.INTERMEDIATE,
       price: 180000,
+      printEnabled: true,
+      printAddonPrice: 110000,
+      supportedSizes: ["36", "38", "40", "42", "44", "46"],
+      hasSeamAllowance: true,
+      fileFormats: ["A4_PDF", "A0_PDF", "SVG", "DXF"],
+      isVerified: true,
       coverImage: "/images/patterns/bishop-sleeve-blouse.svg",
-      galleryImages: ["https://images.unsplash.com/photo-1551803091-e20673f15770?w=800"],
+      galleryImages: ["/images/patterns/bishop-sleeve-blouse.svg"],
       fabricRequirements: {
         recommendedFabrics: ["حریر کرپ", "ابریشم توییل", "وال نخی", "پوپلین"],
         bolt150cmLengthMeters: 1.6,
@@ -408,8 +408,14 @@ async function main() {
       fitType: FitType.CLASSIC,
       difficulty: Difficulty.INTERMEDIATE,
       price: 220000,
+      printEnabled: true,
+      printAddonPrice: 125000,
+      supportedSizes: ["36", "38", "40", "42", "44", "46"],
+      hasSeamAllowance: true,
+      fileFormats: ["A4_PDF", "A0_PDF", "SVG", "DXF"],
+      isVerified: true,
       coverImage: "/images/patterns/classic-straight-leg-trousers.svg",
-      galleryImages: ["https://images.unsplash.com/photo-1509551388413-e18d0ac5d495?w=800"],
+      galleryImages: ["/images/patterns/classic-straight-leg-trousers.svg"],
       fabricRequirements: {
         recommendedFabrics: ["فاستونی کش", "کرپ مازراتی", "گاباردین"],
         bolt150cmLengthMeters: 1.3,
@@ -461,8 +467,14 @@ async function main() {
       fitType: FitType.CLASSIC,
       difficulty: Difficulty.BEGINNER,
       price: 0, // Free pattern
+      printEnabled: true,
+      printAddonPrice: 95000,
+      supportedSizes: ["36", "38", "40", "42", "44", "46"],
+      hasSeamAllowance: true,
+      fileFormats: ["A4_PDF", "A0_PDF", "SVG", "DXF"],
+      isVerified: true,
       coverImage: "/images/patterns/a-line-four-panel-skirt.svg",
-      galleryImages: ["https://images.unsplash.com/photo-1576995853123-5a10305d93c0?w=800"],
+      galleryImages: ["/images/patterns/a-line-four-panel-skirt.svg"],
       fabricRequirements: {
         recommendedFabrics: ["پوپلین", "کتان نخ", "جین کاغذی", "کرپ اسکاچی"],
         bolt150cmLengthMeters: 0.9,
@@ -508,8 +520,14 @@ async function main() {
       fitType: FitType.LOOSE,
       difficulty: Difficulty.BEGINNER,
       price: 120000,
+      printEnabled: true,
+      printAddonPrice: 140000,
+      supportedSizes: ["36", "38", "40", "42", "44", "46", "48"],
+      hasSeamAllowance: true,
+      fileFormats: ["A4_PDF", "A0_PDF", "SVG", "DXF"],
+      isVerified: true,
       coverImage: "/images/patterns/tiered-summer-maxi-dress.svg",
-      galleryImages: ["https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=800"],
+      galleryImages: ["/images/patterns/tiered-summer-maxi-dress.svg"],
       fabricRequirements: {
         recommendedFabrics: ["بابوس", "وال خنک نخی", "ابروبادی", "لینن اسلپ"],
         bolt150cmLengthMeters: 2.5,
@@ -554,8 +572,14 @@ async function main() {
       fitType: FitType.LOOSE,
       difficulty: Difficulty.ADVANCED,
       price: 390000,
+      printEnabled: true,
+      printAddonPrice: 165000,
+      supportedSizes: ["36", "38", "40", "42", "44", "46", "48"],
+      hasSeamAllowance: true,
+      fileFormats: ["A4_PDF", "A0_PDF", "SVG", "DXF"],
+      isVerified: true,
       coverImage: "/images/patterns/casual-trench-coat-raglan.svg",
-      galleryImages: ["https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=800"],
+      galleryImages: ["/images/patterns/casual-trench-coat-raglan.svg"],
       fabricRequirements: {
         recommendedFabrics: ["مموری ضدآب", "بارانی شمعی", "گاباردین پشمی"],
         bolt150cmLengthMeters: 2.6,
@@ -602,8 +626,14 @@ async function main() {
       fitType: FitType.LOOSE,
       difficulty: Difficulty.INTERMEDIATE,
       price: 260000,
+      printEnabled: true,
+      printAddonPrice: 130000,
+      supportedSizes: ["36", "38", "40", "42", "44", "46"],
+      hasSeamAllowance: true,
+      fileFormats: ["A4_PDF", "A0_PDF", "SVG", "DXF"],
+      isVerified: true,
       coverImage: "/images/patterns/high-waisted-wide-leg-pants.svg",
-      galleryImages: ["https://images.unsplash.com/photo-1551803091-e20673f15770?w=800"],
+      galleryImages: ["/images/patterns/high-waisted-wide-leg-pants.svg"],
       fabricRequirements: {
         recommendedFabrics: ["کرپ مازراتی سنگین", "لینن والنتینو", "فاستونی ترک"],
         bolt150cmLengthMeters: 1.5,
@@ -647,15 +677,19 @@ async function main() {
     },
   ];
 
+  let seededBlazerId: string | null = null;
+  let seededBlazerPurchaseId: string | null = null;
+
   for (const p of patternsData) {
     const { steps, reviews, ...patternFields } = p;
+    const flats = TECHNICAL_FLATS_BY_SLUG[patternFields.slug];
 
     const pattern = await prisma.patternProduct.create({
       data: {
         ...patternFields,
         creatorId: creatorUser.id,
-        technicalFlatFront: sampleFlatSvgFront,
-        technicalFlatBack: sampleFlatSvgBack,
+        technicalFlatFront: flats.front,
+        technicalFlatBack: flats.back,
         isPublished: true,
         salesCount: reviews.length > 0 ? 1 : 0,
         steps: {
@@ -669,6 +703,10 @@ async function main() {
       },
     });
 
+    if (pattern.slug === "classic-tailored-blazer-coat") {
+      seededBlazerId = pattern.id;
+    }
+
     // Add verified reviews from tailorUser
     for (const r of reviews) {
       // 1. Create Purchase record first to ensure review validity
@@ -677,10 +715,15 @@ async function main() {
           userId: tailorUser.id,
           patternId: pattern.id,
           pricePaid: pattern.price,
-          transactionRef: `SEED_TX_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+          deliveryFormat: "DIGITAL",
+          transactionRef: `SEED_TX_${pattern.slug.toUpperCase()}_${Date.now()}`,
           status: PurchaseStatus.COMPLETED,
         },
       });
+
+      if (pattern.slug === "classic-tailored-blazer-coat") {
+        seededBlazerPurchaseId = purchase.id;
+      }
 
       // 2. Create Review record
       await prisma.review.create({
@@ -727,8 +770,31 @@ async function main() {
   console.log("✅ Created 8 Rich Marketplace Patterns with Steps, Purchases & Reviews");
 
   // =========================================================================
-  // 6. Sample Payout Request & Saved Draft
+  // 6. Sample Print Order, Payout Request & Saved Draft
   // =========================================================================
+  if (seededBlazerId) {
+    await prisma.printOrder.create({
+      data: {
+        userId: tailorUser.id,
+        patternId: seededBlazerId,
+        purchaseId: seededBlazerPurchaseId,
+        selectedSizes: ["38", "40"],
+        paperFormat: "A0_PLOTTER",
+        recipientName: "استاد علی محمدی",
+        recipientPhone: "09121111111",
+        province: "تهران",
+        city: "تهران",
+        address: "خیابان انقلاب، نبش خیابان فلسطین، پلاک ۱۲۴، کارگاه خیاطی دوز",
+        postalCode: "1315743111",
+        printCost: 155000,
+        shippingCost: 55000,
+        totalPaid: 210000,
+        status: PrintOrderStatus.SHIPPED,
+        trackingCode: "DOOZ-POST-847291",
+      },
+    });
+  }
+
   await prisma.payoutRequest.create({
     data: {
       creatorId: creatorUser.id,

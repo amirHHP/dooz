@@ -207,9 +207,9 @@ export const PRESET_ANALYSES: Record<string, GarmentAnalysis> = {
     ],
     matchingMarketplacePatterns: [
       {
-        id: "pattern-trench-007",
+        id: "pat-007",
         title: "بارانی ترنچ کژوال با آستین رگلان و کمربند",
-        slug: "casual-raglan-trench-coat",
+        slug: "casual-trench-coat-raglan",
         similarityScore: 0.94,
       },
     ],
@@ -268,7 +268,7 @@ export const PRESET_ANALYSES: Record<string, GarmentAnalysis> = {
     ],
     matchingMarketplacePatterns: [
       {
-        id: "pattern-princess-002",
+        id: "pat-002",
         title: "پیراهن مجلسی برش پرنسسی با دامن فون",
         slug: "princess-seam-evening-dress",
         similarityScore: 0.96,
@@ -329,9 +329,9 @@ export const PRESET_ANALYSES: Record<string, GarmentAnalysis> = {
     ],
     matchingMarketplacePatterns: [
       {
-        id: "pattern-blouse-003",
-        title: "شومیز یقه مردانه با آستین مچ‌دار",
-        slug: "classic-shirt-blouse",
+        id: "pat-003",
+        title: "شومیز آستین پفی و یقه شکاری",
+        slug: "bishop-sleeve-blouse",
         similarityScore: 0.91,
       },
     ],
@@ -388,9 +388,9 @@ export const PRESET_ANALYSES: Record<string, GarmentAnalysis> = {
     ],
     matchingMarketplacePatterns: [
       {
-        id: "pattern-trouser-005",
-        title: "شلوار راسته فاستونی با خط اتو",
-        slug: "tailored-straight-trousers",
+        id: "pat-004",
+        title: "شلوار راسته زنانه با خط اتو و جیب فیلتابی",
+        slug: "classic-straight-leg-trousers",
         similarityScore: 0.93,
       },
     ],

@@ -3,21 +3,18 @@ import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { validateSheba } from "@/lib/ledger";
 
-export async function GET(req: NextRequest) {
+export const dynamic = "force-dynamic";
+
+export async function GET() {
   try {
     const session = await auth();
-    let userId = session?.user?.id;
+    const userId = session?.user?.id;
 
     if (!userId) {
-      // Fallback for development/testing: find creator
-      const creator = await prisma.user.findFirst({
-        where: { role: "CREATOR" },
-      });
-      if (creator) userId = creator.id;
-    }
-
-    if (!userId) {
-      return NextResponse.json({ error: "کاربر احراز هویت نشده است" }, { status: 401 });
+      return NextResponse.json(
+        { error: "کاربر احراز هویت نشده است" },
+        { status: 401 }
+      );
     }
 
     const payouts = await prisma.payoutRequest.findMany({
@@ -28,25 +25,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: true, payouts });
   } catch (err: any) {
     console.error("GET /api/payouts error:", err);
-    return NextResponse.json({ error: "خطا در دریافت لیست تسویه‌ها" }, { status: 500 });
+    return NextResponse.json(
+      { error: "خطا در دریافت لیست تسویه‌ها" },
+      { status: 500 }
+    );
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
     const session = await auth();
-    const body = await req.json().catch(() => ({}));
-    let creatorId = session?.user?.id || body.creatorId;
-
-    if (!creatorId) {
-      // Fallback for development / mock tests
-      const creator = await prisma.user.findFirst({
-        where: { role: "CREATOR" },
-      });
-      if (creator) {
-        creatorId = creator.id;
-      }
-    }
+    const creatorId = session?.user?.id;
 
     if (!creatorId) {
       return NextResponse.json(
@@ -55,6 +44,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const body = await req.json().catch(() => ({}));
     const amount = Math.round(Number(body.amount) || 0);
     const shebaNumber = String(body.shebaNumber || "").trim();
     const accountHolderName = String(body.accountHolderName || "").trim();
@@ -82,7 +72,10 @@ export async function POST(req: NextRequest) {
     });
 
     if (!creator) {
-      return NextResponse.json({ error: "کاربر سازنده یافت نشد" }, { status: 404 });
+      return NextResponse.json(
+        { error: "کاربر سازنده یافت نشد" },
+        { status: 404 }
+      );
     }
 
     if (amount > creator.walletBalance) {
@@ -92,17 +85,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Atomic execution
+    // 4. Atomic execution with balance guard
     const result = await prisma.$transaction(async (tx) => {
-      // Deduct wallet balance
-      const updatedUser = await tx.user.update({
-        where: { id: creatorId },
+      const updated = await tx.user.updateMany({
+        where: {
+          id: creatorId,
+          walletBalance: { gte: amount },
+        },
         data: {
           walletBalance: { decrement: amount },
         },
       });
 
-      // Create PayoutRequest record
+      if (updated.count === 0) {
+        throw new Error("INSUFFICIENT_BALANCE");
+      }
+
+      const updatedUser = await tx.user.findUniqueOrThrow({
+        where: { id: creatorId },
+        select: { walletBalance: true },
+      });
+
       const payout = await tx.payoutRequest.create({
         data: {
           creatorId,
@@ -114,7 +117,6 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // Create immutable WalletTransaction entry
       const walletTx = await tx.walletTransaction.create({
         data: {
           userId: creatorId,
@@ -135,6 +137,12 @@ export async function POST(req: NextRequest) {
       walletBalance: result.newBalance,
     });
   } catch (err: any) {
+    if (err?.message === "INSUFFICIENT_BALANCE") {
+      return NextResponse.json(
+        { error: "مبلغ درخواستی بیشتر از موجودی قابل تسویه است" },
+        { status: 400 }
+      );
+    }
     console.error("POST /api/payouts error:", err);
     return NextResponse.json(
       { error: "خطا در پردازش درخواست تسویه حساب: " + (err.message || "") },
