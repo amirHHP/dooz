@@ -66,6 +66,14 @@ enum PurchaseStatus {
   FAILED
 }
 
+enum PrintOrderStatus {
+  PENDING_PRINT
+  PRINTING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
 // =============================================================
 // MODELS
 // =============================================================
@@ -85,13 +93,15 @@ model User {
   updatedAt       DateTime            @updatedAt
 
   // Relations
-  clients         ClientProfile[]
-  createdPatterns PatternProduct[]    @relation("CreatorPatterns")
-  purchases       Purchase[]
-  transactions    WalletTransaction[]
-  payoutRequests  PayoutRequest[]
-  reviews         Review[]
-  savedDrafts     SavedDraft[]
+  clients               ClientProfile[]
+  createdPatterns       PatternProduct[]       @relation("CreatorPatterns")
+  purchases             Purchase[]
+  transactions          WalletTransaction[]
+  payoutRequests        PayoutRequest[]
+  reviews               Review[]
+  savedDrafts           SavedDraft[]
+  printOrders           PrintOrder[]
+  customPatternRequests CustomPatternRequest[]
 
   @@index([email])
   @@index([phone])
@@ -139,6 +149,16 @@ model PatternProduct {
   attachmentType     String         @default("PARAMETRIC_PRESET") // PARAMETRIC_PRESET | BLUEPRINT_PDF
   parametricConfig   Json?          // Preset rules (ease offsets, dart adjustments)
   blueprintPdfUrl    String?        // Multi-size graded PDF bundle URL
+  printEnabled       Boolean        @default(true)
+  printAddonPrice    Int            @default(140000)
+  supportedSizes     String[]       @default(["36", "38", "40", "42", "44", "46"])
+  hasSeamAllowance   Boolean        @default(true)
+  fileFormats        String[]       @default(["A4_PDF", "A0_PDF"])
+  a4PdfUrl           String?
+  a0PdfUrl           String?
+  dxfFileUrl         String?
+  previewSheetUrl    String?
+  isVerified         Boolean        @default(false)
   isPublished        Boolean        @default(true)
   salesCount         Int            @default(0)
   createdAt          DateTime       @default(now())
@@ -148,6 +168,7 @@ model PatternProduct {
   steps              PatternStep[]
   purchases          Purchase[]
   reviews            Review[]
+  printOrders        PrintOrder[]
 
   @@index([creatorId])
   @@index([category])
@@ -176,13 +197,64 @@ model Purchase {
   patternId      String
   pattern        PatternProduct @relation(fields: [patternId], references: [id], onDelete: Restrict)
   pricePaid      Int            // In Toman
+  deliveryFormat String         @default("DIGITAL")
   transactionRef String         @unique
   status         PurchaseStatus @default(COMPLETED)
   createdAt      DateTime       @default(now())
 
+  printOrders    PrintOrder[]
+
   @@unique([userId, patternId])
   @@index([userId])
   @@index([patternId])
+}
+
+model PrintOrder {
+  id             String           @id @default(cuid())
+  userId         String
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  patternId      String
+  pattern        PatternProduct   @relation(fields: [patternId], references: [id], onDelete: Restrict)
+  purchaseId     String?
+  purchase       Purchase?        @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  selectedSizes  String[]
+  paperFormat    String           @default("A0_PLOTTER")
+  recipientName  String
+  recipientPhone String
+  province       String
+  city           String
+  address        String
+  postalCode     String
+  printCost      Int
+  shippingCost   Int
+  totalPaid      Int
+  status         PrintOrderStatus @default(PENDING_PRINT)
+  trackingCode   String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([userId])
+  @@index([patternId])
+  @@index([purchaseId])
+  @@index([status])
+}
+
+model CustomPatternRequest {
+  id                String   @id @default(cuid())
+  requesterId       String
+  requester         User     @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+  title             String
+  description       String
+  referenceImageUrl String?
+  budgetToman       Int      @default(500000)
+  preferredFormat   String   @default("DIGITAL_AND_PRINT")
+  aiSummary         Json?
+  status            String   @default("OPEN")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([requesterId])
+  @@index([status])
 }
 
 model WalletTransaction {

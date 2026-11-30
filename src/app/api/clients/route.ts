@@ -4,7 +4,6 @@ import { prisma } from '@/lib/db';
 import {
   sanitizePostureTags,
   validateAnthropometricMeasurements,
-  AnthropometricMeasurements,
 } from '@/types/crm';
 
 export const dynamic = 'force-dynamic';
@@ -12,18 +11,10 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   try {
     const session = await auth();
-    let tailorId = session?.user?.id;
+    const tailorId = session?.user?.id;
 
     if (!tailorId) {
-      // In development fallback to demo tailor if available
-      const demoUser = await prisma.user.findFirst({
-        where: { email: 'tailor@dooz.ir' },
-      });
-      if (demoUser) {
-        tailorId = demoUser.id;
-      } else {
-        return NextResponse.json({ error: 'احراز هویت الزامی است' }, { status: 401 });
-      }
+      return NextResponse.json({ error: 'احراز هویت الزامی است' }, { status: 401 });
     }
 
     const { searchParams } = new URL(req.url);
@@ -64,17 +55,10 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const session = await auth();
-    let tailorId = session?.user?.id;
+    const tailorId = session?.user?.id;
 
     if (!tailorId) {
-      const demoUser = await prisma.user.findFirst({
-        where: { email: 'tailor@dooz.ir' },
-      });
-      if (demoUser) {
-        tailorId = demoUser.id;
-      } else {
-        return NextResponse.json({ error: 'احراز هویت الزامی است' }, { status: 401 });
-      }
+      return NextResponse.json({ error: 'احراز هویت الزامی است' }, { status: 401 });
     }
 
     const body = await req.json().catch(() => ({}));

@@ -8,28 +8,59 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+async function getAuthorizedClient(id: string, includeDrafts = false) {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return {
+      error: NextResponse.json({ error: 'احراز هویت الزامی است' }, { status: 401 }),
+    };
+  }
+
+  if (!id || id.trim().length === 0) {
+    return {
+      error: NextResponse.json({ error: 'شناسه مشتری ارائه نشده است' }, { status: 400 }),
+    };
+  }
+
+  const client = await prisma.clientProfile.findUnique({
+    where: { id },
+    ...(includeDrafts
+      ? {
+          include: {
+            savedDrafts: {
+              orderBy: { updatedAt: 'desc' as const },
+            },
+          },
+        }
+      : {}),
+  });
+
+  if (!client) {
+    return {
+      error: NextResponse.json({ error: 'مشتری مورد نظر یافت نشد' }, { status: 404 }),
+    };
+  }
+
+  if (client.tailorId !== session.user.id && session.user.role !== 'ADMIN') {
+    return {
+      error: NextResponse.json(
+        { error: 'شما مجوز دسترسی به این پرونده مشتری را ندارید' },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return { client };
+}
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    if (!id || id.trim().length === 0) {
-      return NextResponse.json({ error: 'شناسه مشتری ارائه نشده است' }, { status: 400 });
-    }
-
-    const client = await prisma.clientProfile.findUnique({
-      where: { id },
-      include: {
-        savedDrafts: {
-          orderBy: { updatedAt: 'desc' },
-        },
-      },
-    });
-
-    if (!client) {
-      return NextResponse.json({ error: 'مشتری مورد نظر یافت نشد' }, { status: 404 });
-    }
+    const { client, error } = await getAuthorizedClient(id, true);
+    if (error) return error;
 
     return NextResponse.json({ success: true, client });
   } catch (error) {
@@ -44,17 +75,8 @@ export async function PUT(
 ) {
   try {
     const { id } = await params;
-    if (!id || id.trim().length === 0) {
-      return NextResponse.json({ error: 'شناسه مشتری ارائه نشده است' }, { status: 400 });
-    }
-
-    const existing = await prisma.clientProfile.findUnique({
-      where: { id },
-    });
-
-    if (!existing) {
-      return NextResponse.json({ error: 'مشتری مورد نظر یافت نشد' }, { status: 404 });
-    }
+    const { client: existing, error } = await getAuthorizedClient(id, false);
+    if (error || !existing) return error;
 
     const body = await req.json().catch(() => ({}));
     const { firstName, lastName, phone, gender, fitPreference, postureTags, notes, measurements } = body;
@@ -106,23 +128,21 @@ export async function PUT(
   }
 }
 
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  return PUT(req, context);
+}
+
 export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    if (!id || id.trim().length === 0) {
-      return NextResponse.json({ error: 'شناسه مشتری ارائه نشده است' }, { status: 400 });
-    }
-
-    const existing = await prisma.clientProfile.findUnique({
-      where: { id },
-    });
-
-    if (!existing) {
-      return NextResponse.json({ error: 'مشتری مورد نظر یافت نشد' }, { status: 404 });
-    }
+    const { error } = await getAuthorizedClient(id, false);
+    if (error) return error;
 
     await prisma.clientProfile.delete({
       where: { id },
