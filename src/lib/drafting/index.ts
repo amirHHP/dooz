@@ -14,6 +14,7 @@ export * from './export-svg';
 export * from './export-dxf';
 
 import { ParametricInput, PatternGeometry } from '@/types/drafting';
+import { computeSeamAllowanceContours } from './geometry';
 import { draftBasicSkirt } from './skirt';
 import { draftBasicBodice } from './bodice';
 import { draftBasicSleeve } from './sleeve';
@@ -23,7 +24,15 @@ import { generatePatternSvg } from './export-svg';
 import { generateAAMADxf } from './export-dxf';
 
 export function draftPattern(input: ParametricInput): PatternGeometry {
-  const { blockType, method, measurements, postureAdjustments, fitPreference } = input;
+  const {
+    blockType,
+    method,
+    measurements,
+    postureAdjustments,
+    fitPreference,
+    seamAllowanceCm,
+    separatePieces,
+  } = input;
 
   let baseResult: any;
 
@@ -33,6 +42,8 @@ export function draftPattern(input: ParametricInput): PatternGeometry {
         method,
         fitPreference,
         posture: postureAdjustments,
+        seamAllowanceCm,
+        separatePieces,
       });
       break;
 
@@ -41,6 +52,8 @@ export function draftPattern(input: ParametricInput): PatternGeometry {
         method,
         fitPreference,
         posture: postureAdjustments,
+        seamAllowanceCm,
+        separatePieces,
       });
       break;
 
@@ -49,8 +62,13 @@ export function draftPattern(input: ParametricInput): PatternGeometry {
         method,
         fitPreference,
         posture: postureAdjustments,
+        seamAllowanceCm,
+        separatePieces,
       });
-      baseResult = draftBasicSleeve(bodiceRef, measurements);
+      baseResult = draftBasicSleeve(bodiceRef, measurements, {
+        seamAllowanceCm,
+        separatePieces,
+      });
       break;
     }
 
@@ -59,6 +77,8 @@ export function draftPattern(input: ParametricInput): PatternGeometry {
         method,
         fitPreference,
         posture: postureAdjustments,
+        seamAllowanceCm,
+        separatePieces,
       });
       break;
 
@@ -66,7 +86,7 @@ export function draftPattern(input: ParametricInput): PatternGeometry {
       throw new Error(`Unsupported pattern block type: ${blockType}`);
   }
 
-  // Ensure standard boundingBox is populated
+  // Ensure standard boundingBox & seamAllowanceContours are populated
   const boundingBox = baseResult.boundingBox || {
     minX: 0,
     minY: 0,
@@ -74,12 +94,23 @@ export function draftPattern(input: ParametricInput): PatternGeometry {
     height: 1000,
   };
 
-  return {
+  const seamAllowanceContours =
+    baseResult.seamAllowanceContours ??
+    computeSeamAllowanceContours(baseResult.contours, seamAllowanceCm);
+
+  const resultPayload = {
     ...baseResult,
+    seamAllowanceCm,
+    separatePieces: baseResult.separatePieces ?? Boolean(separatePieces),
+    seamAllowanceContours,
     boundingBox,
-    exportA4Pdf: () => exportA4TiledPdf(baseResult),
-    exportA0Pdf: () => exportA0PlotterPdf(baseResult),
-    exportSvg: () => generatePatternSvg(baseResult),
-    exportDxf: () => generateAAMADxf(baseResult),
+  };
+
+  return {
+    ...resultPayload,
+    exportA4Pdf: () => exportA4TiledPdf(resultPayload),
+    exportA0Pdf: () => exportA0PlotterPdf(resultPayload),
+    exportSvg: () => generatePatternSvg(resultPayload),
+    exportDxf: () => generateAAMADxf(resultPayload),
   };
 }

@@ -3,9 +3,16 @@
  * Standard Müller & Sohn Tailoring Method (Front & Back Panels Side-by-Side)
  */
 
-import { Point2D } from './geometry';
+import { Point2D, computeSeamAllowanceContours } from './geometry';
 import { getFitEase } from './posture';
-import { ConstructionLine, ConstructionStep, DraftingMethod, FitPreference, PostureAdjustments } from '@/types/drafting';
+import {
+  ConstructionLine,
+  ConstructionStep,
+  DraftingMethod,
+  FitPreference,
+  PatternNotch,
+  PostureAdjustments,
+} from '@/types/drafting';
 
 export interface TrouserMeasurements {
   waist?: number;
@@ -21,11 +28,16 @@ export interface TrouserDraftOptions {
   method?: DraftingMethod;
   fitPreference?: FitPreference;
   posture?: PostureAdjustments;
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
 }
 
 export interface TrouserDraftResult {
   blockType: 'TROUSER';
   method: DraftingMethod;
+  fitPreference?: FitPreference;
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
   WfrontHip: number;
   ExtFront: number;
   ExtBack: number;
@@ -40,7 +52,9 @@ export interface TrouserDraftResult {
   boundingBox: { minX: number; minY: number; width: number; height: number };
   constructionLines: ConstructionLine[];
   contours: string[];
+  seamAllowanceContours?: string[];
   grainlines?: Array<{ from: Point2D; to: Point2D }>;
+  notches?: PatternNotch[];
   darts?: Array<Array<Point2D>>;
 }
 
@@ -183,56 +197,48 @@ export function draftBasicTrouser(
     { from: new Point2D(backCreaseMm, 20), to: new Point2D(backCreaseMm, yHemMm - 20) },
   ];
 
-  // Construction lines
+  // Construction lines (every line tagged with stepIndex 0..4)
   const constructionLines: ConstructionLine[] = [
-    // --- Front Panel Frame (کادر مستطیل پیش شلوار) ---
-    { from: new Point2D(0, 0), to: new Point2D(frameWidthMm, 0), label: 'خط کمر کادر اولیه پیش', type: 'frame' },
-    { from: new Point2D(0, yHemMm), to: new Point2D(frameWidthMm, yHemMm), label: 'خط لبه دمپا کادر پیش', type: 'frame' },
-    { from: new Point2D(0, 0), to: new Point2D(0, yHemMm), label: 'خط مبنای فاق پیش', type: 'frame' },
-    { from: new Point2D(frameWidthMm, 0), to: new Point2D(frameWidthMm, yHemMm), label: 'خط مبنای پهلو پیش', type: 'frame' },
+    // --- Step 0: Front Panel Frame & Crease / Horizontal Reference Levels ---
+    { from: new Point2D(0, 0), to: new Point2D(frameWidthMm, 0), label: 'خط کمر کادر اولیه پیش', type: 'frame', stepIndex: 0 },
+    { from: new Point2D(0, yHemMm), to: new Point2D(frameWidthMm, yHemMm), label: 'خط لبه دمپا کادر پیش', type: 'frame', stepIndex: 0 },
+    { from: new Point2D(0, 0), to: new Point2D(0, yHemMm), label: 'خط مبنای فاق پیش', type: 'frame', stepIndex: 0 },
+    { from: new Point2D(frameWidthMm, 0), to: new Point2D(frameWidthMm, yHemMm), label: 'خط مبنای پهلو پیش', type: 'frame', stepIndex: 0 },
+    { from: new Point2D(xCreaseMm, -20), to: new Point2D(xCreaseMm, 0), label: 'پیش شلوار (جلو)', type: 'axis', stepIndex: 0 },
+    { from: new Point2D(xCreaseMm, 0), to: new Point2D(xCreaseMm, yHemMm), label: 'خط اتو و راستای پارچه (پیش)', type: 'axis', stepIndex: 0 },
+    { from: new Point2D(0, yHipMm), to: new Point2D(xSideHip, yHipMm), label: 'خط باسن', type: 'guide', stepIndex: 0 },
+    { from: new Point2D(0, yCrotchMm), to: new Point2D(xSideHip, yCrotchMm), label: 'خط فاق', type: 'guide', stepIndex: 0 },
+    { from: new Point2D(xCreaseMm - (kneeWidth / 2 + 2) * 10, yKneeMm), to: new Point2D(xCreaseMm + (kneeWidth / 2 + 2) * 10, yKneeMm), label: 'خط زانو', type: 'guide', stepIndex: 0 },
+    { from: new Point2D(xCreaseMm - (hemWidth / 2 + 2) * 10, yHemMm), to: new Point2D(xCreaseMm + (hemWidth / 2 + 2) * 10, yHemMm), label: 'خط دمپا', type: 'guide', stepIndex: 0 },
 
-    // --- Back Panel Frame (کادر مستطیل پشت شلوار) ---
-    { from: new Point2D(backCrotchTipX, 0), to: new Point2D(backHipSideX, 0), label: 'خط کمر کادر اولیه پشت', type: 'frame' },
-    { from: new Point2D(backCrotchTipX, yHemMm), to: new Point2D(backHipSideX, yHemMm), label: 'خط لبه دمپا کادر پشت', type: 'frame' },
-    { from: new Point2D(backCrotchTipX, 0), to: new Point2D(backCrotchTipX, yHemMm), label: 'خط مبنای فاق پشت', type: 'frame' },
-    { from: new Point2D(backHipSideX, 0), to: new Point2D(backHipSideX, yHemMm), label: 'خط مبنای پهلو پشت', type: 'frame' },
+    // --- Step 1: Front & Back Crotch Extensions ---
+    { from: new Point2D(xCF, 0), to: new Point2D(xCF, yCrotchMm), label: 'خط عمود فاق پیش (CF)', type: 'guide', stepIndex: 1 },
+    { from: new Point2D(xCF, yCrotchMm), to: new Point2D(0, yCrotchMm), label: 'خط نقاب فاق پیش', type: 'guide', stepIndex: 1 },
 
-    // --- Panel Title Badges / Axes ---
-    { from: new Point2D(xCreaseMm, -20), to: new Point2D(xCreaseMm, 0), label: 'پیش شلوار (جلو)', type: 'axis' },
-    { from: new Point2D(backCreaseMm, -20), to: new Point2D(backCreaseMm, 0), label: 'پشت شلوار', type: 'axis' },
+    // --- Step 2: Fly Facing & Front Waist Dart ---
+    { from: new Point2D(xCF - 35, 0), to: new Point2D(xCF - 35, 170), label: 'سجاف و نقاب زیپ', type: 'guide', stepIndex: 2 },
+    { from: new Point2D(xCF - 35, 0), to: new Point2D(xCF, 0), label: 'نقاب زیپ', type: 'guide', stepIndex: 2 },
+    { from: new Point2D(xCF - 35, 170), to: new Point2D(xCF, 200), label: 'انحنای نقاب زیپ', type: 'guide', stepIndex: 2 },
+    { from: new Point2D(xCreaseMm - 10, 0), to: new Point2D(xCreaseMm, 90), label: 'پنس کمر پیش', type: 'guide', stepIndex: 2 },
+    { from: new Point2D(xCreaseMm + 10, 0), to: new Point2D(xCreaseMm, 90), label: 'پنس کمر پیش', type: 'guide', stepIndex: 2 },
 
-    // --- Vertical Crease / Balance Axes (خط اتو و راستای پارچه) ---
-    { from: new Point2D(xCreaseMm, 0), to: new Point2D(xCreaseMm, yHemMm), label: 'خط اتو و راستای پارچه (پیش)', type: 'axis' },
-    { from: new Point2D(backCreaseMm, backWaistCBY), to: new Point2D(backCreaseMm, yHemMm), label: 'خط اتو و راستای پارچه (پشت)', type: 'axis' },
+    // --- Step 3: Back Panel Frame, Crease Axis & Crotch Rise (Point 46) ---
+    { from: new Point2D(backCrotchTipX, 0), to: new Point2D(backHipSideX, 0), label: 'خط کمر کادر اولیه پشت', type: 'frame', stepIndex: 3 },
+    { from: new Point2D(backCrotchTipX, yHemMm), to: new Point2D(backHipSideX, yHemMm), label: 'خط لبه دمپا کادر پشت', type: 'frame', stepIndex: 3 },
+    { from: new Point2D(backCrotchTipX, 0), to: new Point2D(backCrotchTipX, yHemMm), label: 'خط مبنای فاق پشت', type: 'frame', stepIndex: 3 },
+    { from: new Point2D(backHipSideX, 0), to: new Point2D(backHipSideX, yHemMm), label: 'خط مبنای پهلو پشت', type: 'frame', stepIndex: 3 },
+    { from: new Point2D(backCreaseMm, -20), to: new Point2D(backCreaseMm, 0), label: 'پشت شلوار', type: 'axis', stepIndex: 3 },
+    { from: new Point2D(backCreaseMm, backWaistCBY), to: new Point2D(backCreaseMm, yHemMm), label: 'خط اتو و راستای پارچه (پشت)', type: 'axis', stepIndex: 3 },
+    { from: new Point2D(backWaistCBX, 0), to: new Point2D(backWaistCBX, backWaistCBY), label: 'بلندی فاق پشت (نقطه ۴۶)', type: 'guide', stepIndex: 3 },
+    { from: new Point2D(backCrotchTipX, yHipMm), to: new Point2D(backHipSideX, yHipMm), label: 'خط باسن پشت', type: 'guide', stepIndex: 3 },
+    { from: new Point2D(backCrotchTipX, yCrotchMm), to: new Point2D(backHipSideX, yCrotchMm), label: 'خط فاق پشت', type: 'guide', stepIndex: 3 },
+    { from: new Point2D(backCreaseMm - (kneeWidth / 2 + 3) * 10, yKneeMm), to: new Point2D(backCreaseMm + (kneeWidth / 2 + 3) * 10, yKneeMm), label: 'خط زانو پشت', type: 'guide', stepIndex: 3 },
+    { from: new Point2D(backCreaseMm - (hemWidth / 2 + 3) * 10, yHemMm), to: new Point2D(backCreaseMm + (hemWidth / 2 + 3) * 10, yHemMm), label: 'خط دمپا پشت', type: 'guide', stepIndex: 3 },
 
-    // --- Vertical CF and CB guides ---
-    { from: new Point2D(xCF, 0), to: new Point2D(xCF, yCrotchMm), label: 'خط عمود فاق پیش (CF)', type: 'guide' },
-    { from: new Point2D(backWaistCBX, 0), to: new Point2D(backWaistCBX, backWaistCBY), label: 'بلندی فاق پشت (نقطه ۴۶)', type: 'guide' },
-
-    // --- Horizontal Guide Levels: Front Panel ---
-    { from: new Point2D(0, yHipMm), to: new Point2D(xSideHip, yHipMm), label: 'خط باسن', type: 'guide' },
-    { from: new Point2D(0, yCrotchMm), to: new Point2D(xSideHip, yCrotchMm), label: 'خط فاق', type: 'guide' },
-    { from: new Point2D(xCreaseMm - (kneeWidth / 2 + 2) * 10, yKneeMm), to: new Point2D(xCreaseMm + (kneeWidth / 2 + 2) * 10, yKneeMm), label: 'خط زانو', type: 'guide' },
-    { from: new Point2D(xCreaseMm - (hemWidth / 2 + 2) * 10, yHemMm), to: new Point2D(xCreaseMm + (hemWidth / 2 + 2) * 10, yHemMm), label: 'خط دمپا', type: 'guide' },
-
-    // --- Horizontal Guide Levels: Back Panel ---
-    { from: new Point2D(backCrotchTipX, yHipMm), to: new Point2D(backHipSideX, yHipMm), label: 'خط باسن پشت', type: 'guide' },
-    { from: new Point2D(backCrotchTipX, yCrotchMm), to: new Point2D(backHipSideX, yCrotchMm), label: 'خط فاق پشت', type: 'guide' },
-    { from: new Point2D(backCreaseMm - (kneeWidth / 2 + 3) * 10, yKneeMm), to: new Point2D(backCreaseMm + (kneeWidth / 2 + 3) * 10, yKneeMm), label: 'خط زانو پشت', type: 'guide' },
-    { from: new Point2D(backCreaseMm - (hemWidth / 2 + 3) * 10, yHemMm), to: new Point2D(backCreaseMm + (hemWidth / 2 + 3) * 10, yHemMm), label: 'خط دمپا پشت', type: 'guide' },
-
-    // --- Fly Facing (سجاف و نقاب زیپ) ---
-    { from: new Point2D(xCF - 35, 0), to: new Point2D(xCF - 35, 170), label: 'سجاف و نقاب زیپ', type: 'guide' },
-    { from: new Point2D(xCF - 35, 0), to: new Point2D(xCF, 0), label: 'نقاب زیپ', type: 'guide' },
-    { from: new Point2D(xCF - 35, 170), to: new Point2D(xCF, 200), label: 'انحنای نقاب زیپ', type: 'guide' },
-
-    // --- Front Waist Dart Guides ---
-    { from: new Point2D(xCreaseMm - 10, 0), to: new Point2D(xCreaseMm, 90), label: 'پنس کمر پیش', type: 'guide' },
-    { from: new Point2D(xCreaseMm + 10, 0), to: new Point2D(xCreaseMm, 90), label: 'پنس کمر پیش', type: 'guide' },
-
-    // --- Back Waist Dart Guides ---
-    { from: new Point2D(backDartMidX - 12.5, backDartMidY), to: new Point2D(backDartMidX, backDartMidY + 100), label: 'پنس کمر پشت', type: 'guide' },
-    { from: new Point2D(backDartMidX + 12.5, backDartMidY), to: new Point2D(backDartMidX, backDartMidY + 100), label: 'پنس کمر پشت', type: 'guide' },
+    // --- Step 4: Back Inseam & Back Waist Dart ---
+    { from: points.backCrotchTip, to: points.backKneeLeft, label: 'خط درز داخل پای پشت', type: 'guide', stepIndex: 4 },
+    { from: new Point2D(backDartMidX - 12.5, backDartMidY), to: new Point2D(backDartMidX, backDartMidY + 100), label: 'پنس کمر پشت', type: 'guide', stepIndex: 4 },
+    { from: new Point2D(backDartMidX + 12.5, backDartMidY), to: new Point2D(backDartMidX, backDartMidY + 100), label: 'پنس کمر پشت', type: 'guide', stepIndex: 4 },
   ];
 
   // Contours (true cut outline SVG paths for Front and Back trouser pieces)
@@ -305,11 +311,31 @@ export function draftBasicTrouser(
     },
   ];
 
+  const seamAllowanceCm = options.seamAllowanceCm;
+  const separatePieces = options.separatePieces ?? true;
+  const seamAllowanceContours = computeSeamAllowanceContours(contours, seamAllowanceCm);
+  const notches: PatternNotch[] = [
+    { x: xSideHip, y: yHipMm, label: 'چرت باسن پهلو پیش', angle: 180 },
+    { x: xSideHip, y: yCrotchMm, label: 'چرت فاق پهلو پیش', angle: 180 },
+    { x: points.frontKneeLeft.x, y: yKneeMm, label: 'چرت زانو داخل پیش', angle: 0 },
+    { x: points.frontKneeRight.x, y: yKneeMm, label: 'چرت زانو پهلو پیش', angle: 180 },
+    { x: xCF, y: Math.min(170, yCrotchMm - 20), label: 'چرت انتهای زیپ پیش', angle: 0 },
+    { x: backHipSideX, y: yHipMm, label: 'چرت باسن پهلو پشت', angle: 180 },
+    { x: backHipSideX, y: yCrotchMm, label: 'چرت فاق پهلو پشت', angle: 180 },
+    { x: points.backKneeLeft.x, y: yKneeMm, label: 'چرت زانو داخل پشت', angle: 0 },
+    { x: points.backKneeRight.x, y: yKneeMm, label: 'چرت زانو پهلو پشت', angle: 180 },
+    { x: points.backCrotchTip.x, y: points.backCrotchTip.y, label: 'چرت نقاب فاق پشت', angle: -45 },
+  ];
+
+  const saPadMm = seamAllowanceCm && seamAllowanceCm > 0 ? seamAllowanceCm * 10 : 0;
   const totalWidth = Math.ceil(backHipSideX + 40);
 
   return {
     blockType: 'TROUSER',
     method,
+    fitPreference,
+    seamAllowanceCm,
+    separatePieces,
     WfrontHip,
     ExtFront,
     ExtBack,
@@ -321,10 +347,17 @@ export function draftBasicTrouser(
     backInseamTarget,
     points,
     steps,
-    boundingBox: { minX: 0, minY: -40, width: totalWidth, height: yHemMm + 60 },
+    boundingBox: {
+      minX: -saPadMm,
+      minY: -40 - saPadMm,
+      width: totalWidth + 2 * saPadMm,
+      height: yHemMm + 60 + 2 * saPadMm,
+    },
     constructionLines,
     contours,
+    seamAllowanceContours,
     grainlines,
+    notches,
     darts,
   };
 }

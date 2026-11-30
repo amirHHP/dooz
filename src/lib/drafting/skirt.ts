@@ -2,9 +2,16 @@
  * Dooz Drafting Engine - Basic Skirt Block
  */
 
-import { Point2D, CubicBezier } from './geometry';
+import { Point2D, CubicBezier, computeSeamAllowanceContours } from './geometry';
 import { getFitEase } from './posture';
-import { ConstructionLine, ConstructionStep, DraftingMethod, FitPreference, PostureAdjustments } from '@/types/drafting';
+import {
+  ConstructionLine,
+  ConstructionStep,
+  DraftingMethod,
+  FitPreference,
+  PatternNotch,
+  PostureAdjustments,
+} from '@/types/drafting';
 
 export interface SkirtMeasurements {
   waist?: number;
@@ -18,12 +25,16 @@ export interface SkirtDraftOptions {
   method?: DraftingMethod;
   fitPreference?: FitPreference;
   posture?: PostureAdjustments;
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
 }
 
 export interface SkirtDraftResult {
   blockType: 'SKIRT';
   method: DraftingMethod;
   fitPreference: FitPreference;
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
   Wblock: number;
   Wtarget: number;
   deltaW: number;
@@ -42,7 +53,9 @@ export interface SkirtDraftResult {
   boundingBox: { minX: number; minY: number; width: number; height: number };
   constructionLines: ConstructionLine[];
   contours: string[];
+  seamAllowanceContours?: string[];
   grainlines?: Array<{ from: Point2D; to: Point2D }>;
+  notches?: PatternNotch[];
   darts?: Array<Array<Point2D>>;
 }
 
@@ -140,20 +153,30 @@ export function draftBasicSkirt(
   const blockWidthMm = Wblock * 10;
   const blockHeightMm = skirtLength * 10;
   const hipDepthMm = hipDepth * 10;
+  const separatePieces = Boolean(options.separatePieces);
+  const seamAllowanceCm = options.seamAllowanceCm;
+  const frontOffsetX = separatePieces ? 80 : 0;
+  const backSideX = backHipWidth * 10;
+  const frontSideX = backSideX + frontOffsetX;
+  const frontCfX = blockWidthMm + frontOffsetX;
 
   // Build key points
   const points: Record<string, Point2D> = {
     cbWaist: new Point2D(0, (posture.swayback ? 12 : 0)),
     cbHip: new Point2D(0, hipDepthMm),
     cbHem: new Point2D(0, blockHeightMm),
-    sideHip: new Point2D(backHipWidth * 10, hipDepthMm),
+    sideHip: new Point2D(backSideX, hipDepthMm),
     sideWaistBack: new Point2D((backHipWidth - Sside / 2) * 10, -waistRise * 10),
-    sideWaistFront: new Point2D((backHipWidth + Sside / 2) * 10, -waistRise * 10),
-    sideHem: new Point2D(backHipWidth * 10, blockHeightMm),
-    cfWaist: new Point2D(blockWidthMm, cfWaistDeltaY * 10),
-    cfHip: new Point2D(blockWidthMm, hipDepthMm),
-    cfHem: new Point2D(blockWidthMm, blockHeightMm + (posture.prominentAbdomen ? 15 : 0)),
+    sideWaistFront: new Point2D((backHipWidth + Sside / 2) * 10 + frontOffsetX, -waistRise * 10),
+    sideHem: new Point2D(backSideX, blockHeightMm),
+    cfWaist: new Point2D(frontCfX, cfWaistDeltaY * 10),
+    cfHip: new Point2D(frontCfX, hipDepthMm),
+    cfHem: new Point2D(frontCfX, blockHeightMm + (posture.prominentAbdomen ? 15 : 0)),
   };
+  if (separatePieces) {
+    points.sideHipFront = new Point2D(frontSideX, hipDepthMm);
+    points.sideHemFront = new Point2D(frontSideX, blockHeightMm);
+  }
 
   // Hip curve Bézier from sideWaist to sideHip
   const hipCurveControlOffset = posture.prominentHip ? 12 : 0;
@@ -202,18 +225,19 @@ export function draftBasicSkirt(
   // Darts geometry
   const dartTipYBack = hipDepthMm - 40;
   const dartTipYFront = Math.min(hipDepthMm - 60, 100);
-  const frontDartCenterX = (backHipWidth * 10) + ((blockWidthMm - backHipWidth * 10) * 0.5) + frontDartShiftX * 10;
+  const frontDartCenterX = frontSideX + ((frontCfX - frontSideX) * 0.5) + frontDartShiftX * 10;
   const frontDartHalfWidth = (Dfront * 10) / 2;
 
   let backDartElements: Array<Array<Point2D>> = [];
   let backWaistPathPart = '';
+  const backDartAxes: ConstructionLine[] = [];
 
   if (backDartCount === 2) {
     const w1 = backDartWidths[0] * 10;
-    const x1 = (backHipWidth * 10) * 0.35;
+    const x1 = backSideX * 0.35;
     const y1 = hipDepthMm - 30;
     const w2 = backDartWidths[1] * 10;
-    const x2 = (backHipWidth * 10) * 0.68;
+    const x2 = backSideX * 0.68;
     const y2 = hipDepthMm - 60;
 
     backDartElements = [
@@ -223,9 +247,14 @@ export function draftBasicSkirt(
 
     backWaistPathPart = `L ${(x2 + w2 / 2).toFixed(1)} 0 L ${x2.toFixed(1)} ${y2.toFixed(1)} L ${(x2 - w2 / 2).toFixed(1)} 0 ` +
       `L ${(x1 + w1 / 2).toFixed(1)} 0 L ${x1.toFixed(1)} ${y1.toFixed(1)} L ${(x1 - w1 / 2).toFixed(1)} 0 `;
+
+    backDartAxes.push(
+      { from: new Point2D(x1, 0), to: new Point2D(x1, y1), label: 'محور ساسون اول پشت', type: 'guide', stepIndex: 3 },
+      { from: new Point2D(x2, 0), to: new Point2D(x2, y2), label: 'محور ساسون دوم پشت', type: 'guide', stepIndex: 3 }
+    );
   } else {
     const w1 = backDartWidths[0] * 10;
-    const x1 = (backHipWidth * 10) * 0.48;
+    const x1 = backSideX * 0.48;
     const y1 = dartTipYBack;
 
     backDartElements = [
@@ -233,6 +262,10 @@ export function draftBasicSkirt(
     ];
 
     backWaistPathPart = `L ${(x1 + w1 / 2).toFixed(1)} 0 L ${x1.toFixed(1)} ${y1.toFixed(1)} L ${(x1 - w1 / 2).toFixed(1)} 0 `;
+
+    backDartAxes.push(
+      { from: new Point2D(x1, 0), to: new Point2D(x1, y1), label: 'محور ساسون پشت', type: 'guide', stepIndex: 3 }
+    );
   }
 
   const frontDartElements: Array<Point2D> = [
@@ -241,17 +274,42 @@ export function draftBasicSkirt(
     new Point2D(frontDartCenterX + frontDartHalfWidth, cfWaistDeltaY * 10),
   ];
 
-  // Construction lines
+  // Construction lines (every line tagged with stepIndex 0..3)
   const constructionLines: ConstructionLine[] = [
-    // Initial bounding frame (کادر مستطیل اولیه)
-    { from: new Point2D(0, 0), to: new Point2D(blockWidthMm, 0), label: 'خط کمر کادر اولیه', type: 'frame' },
-    { from: new Point2D(0, blockHeightMm), to: new Point2D(blockWidthMm, blockHeightMm), label: 'خط لبه دامن (پای دامن)', type: 'frame' },
-    { from: new Point2D(0, 0), to: new Point2D(0, blockHeightMm), label: 'خط راستای وسط پشت (CB)', type: 'frame' },
-    { from: new Point2D(blockWidthMm, 0), to: new Point2D(blockWidthMm, blockHeightMm), label: 'خط راستای وسط جلو (CF)', type: 'frame' },
-    // Horizontal guide level
-    { from: new Point2D(0, hipDepthMm), to: new Point2D(blockWidthMm, hipDepthMm), label: 'خط باسن بزرگ', type: 'guide' },
-    // Vertical balance / division axis
-    { from: new Point2D(backHipWidth * 10, 0), to: new Point2D(backHipWidth * 10, blockHeightMm), label: 'خط پهلو (محور تقسیم پشت و جلو)', type: 'axis' },
+    // Step 0: Initial bounding frame (کادر مستطیل اولیه)
+    ...(separatePieces
+      ? [
+          { from: new Point2D(0, 0), to: new Point2D(backSideX, 0), label: 'خط کمر کادر اولیه پشت', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(0, blockHeightMm), to: new Point2D(backSideX, blockHeightMm), label: 'خط لبه دامن پشت', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(frontSideX, 0), to: new Point2D(frontCfX, 0), label: 'خط کمر کادر اولیه جلو', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(frontSideX, blockHeightMm), to: new Point2D(frontCfX, blockHeightMm), label: 'خط لبه دامن جلو', type: 'frame' as const, stepIndex: 0 },
+        ]
+      : [
+          { from: new Point2D(0, 0), to: new Point2D(frontCfX, 0), label: 'خط کمر کادر اولیه', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(0, blockHeightMm), to: new Point2D(frontCfX, blockHeightMm), label: 'خط لبه دامن (پای دامن)', type: 'frame' as const, stepIndex: 0 },
+        ]),
+    { from: new Point2D(0, 0), to: new Point2D(0, blockHeightMm), label: 'خط راستای وسط پشت (CB)', type: 'frame', stepIndex: 0 },
+    { from: new Point2D(frontCfX, 0), to: new Point2D(frontCfX, blockHeightMm), label: 'خط راستای وسط جلو (CF)', type: 'frame', stepIndex: 0 },
+
+    // Step 1: Hip line and side division axis
+    ...(separatePieces
+      ? [
+          { from: new Point2D(0, hipDepthMm), to: new Point2D(backSideX, hipDepthMm), label: 'خط باسن بزرگ پشت', type: 'guide' as const, stepIndex: 1 },
+          { from: new Point2D(frontSideX, hipDepthMm), to: new Point2D(frontCfX, hipDepthMm), label: 'خط باسن بزرگ جلو', type: 'guide' as const, stepIndex: 1 },
+          { from: new Point2D(frontSideX, 0), to: new Point2D(frontSideX, blockHeightMm), label: 'خط پهلو جلو', type: 'axis' as const, stepIndex: 1 },
+        ]
+      : [
+          { from: new Point2D(0, hipDepthMm), to: new Point2D(frontCfX, hipDepthMm), label: 'خط باسن بزرگ', type: 'guide' as const, stepIndex: 1 },
+        ]),
+    { from: new Point2D(backSideX, 0), to: new Point2D(backSideX, blockHeightMm), label: 'خط پهلو (محور تقسیم پشت و جلو)', type: 'axis', stepIndex: 1 },
+
+    // Step 2: Side waist suppression & waist curve guides
+    { from: points.sideWaistBack, to: points.sideHip, label: 'خط گودی پهلو پشت', type: 'guide', stepIndex: 2 },
+    { from: points.sideWaistFront, to: new Point2D(frontSideX, hipDepthMm), label: 'خط گودی پهلو جلو', type: 'guide', stepIndex: 2 },
+
+    // Step 3: Waist dart axes
+    ...backDartAxes,
+    { from: new Point2D(frontDartCenterX, cfWaistDeltaY * 10), to: new Point2D(frontDartCenterX, dartTipYFront), label: 'محور ساسون جلو', type: 'guide', stepIndex: 3 },
   ];
 
   // Contours (true cut outline SVG paths)
@@ -267,9 +325,9 @@ export function draftBasicSkirt(
   ].join(' ');
 
   const frontHipC1X = points.sideWaistFront.x - 3 - hipCurveControlOffset;
-  const frontHipC1Y = points.sideWaistFront.y + 0.35 * (points.sideHip.y - points.sideWaistFront.y);
-  const frontHipC2X = points.sideHip.x - 2 - hipCurveControlOffset;
-  const frontHipC2Y = points.sideHip.y - 0.20 * (points.sideHip.y - points.sideWaistFront.y);
+  const frontHipC1Y = points.sideWaistFront.y + 0.35 * (hipDepthMm - points.sideWaistFront.y);
+  const frontHipC2X = frontSideX - 2 - hipCurveControlOffset;
+  const frontHipC2Y = hipDepthMm - 0.20 * (hipDepthMm - points.sideWaistFront.y);
 
   const frontContour = [
     `M ${points.cfWaist.x.toFixed(1)} ${points.cfWaist.y.toFixed(1)}`,
@@ -277,8 +335,8 @@ export function draftBasicSkirt(
     `L ${frontDartCenterX.toFixed(1)} ${dartTipYFront.toFixed(1)}`,
     `L ${(frontDartCenterX - frontDartHalfWidth).toFixed(1)} ${(cfWaistDeltaY * 10).toFixed(1)}`,
     `L ${points.sideWaistFront.x.toFixed(1)} ${points.sideWaistFront.y.toFixed(1)}`,
-    `C ${frontHipC1X.toFixed(1)} ${frontHipC1Y.toFixed(1)} ${frontHipC2X.toFixed(1)} ${frontHipC2Y.toFixed(1)} ${points.sideHip.x.toFixed(1)} ${points.sideHip.y.toFixed(1)}`,
-    `L ${points.sideHem.x.toFixed(1)} ${points.sideHem.y.toFixed(1)}`,
+    `C ${frontHipC1X.toFixed(1)} ${frontHipC1Y.toFixed(1)} ${frontHipC2X.toFixed(1)} ${frontHipC2Y.toFixed(1)} ${frontSideX.toFixed(1)} ${hipDepthMm.toFixed(1)}`,
+    `L ${frontSideX.toFixed(1)} ${blockHeightMm.toFixed(1)}`,
     `L ${points.cfHem.x.toFixed(1)} ${points.cfHem.y.toFixed(1)}`,
     `L ${points.cfHip.x.toFixed(1)} ${points.cfHip.y.toFixed(1)}`,
     `L ${points.cfWaist.x.toFixed(1)} ${points.cfWaist.y.toFixed(1)}`,
@@ -286,16 +344,34 @@ export function draftBasicSkirt(
   ].join(' ');
 
   const contours = [backContour, frontContour];
+  const seamAllowanceContours = computeSeamAllowanceContours(contours, seamAllowanceCm);
   const darts = [...backDartElements, frontDartElements];
   const grainlines = [
-    { from: new Point2D((backHipWidth * 10) / 2, hipDepthMm - 40), to: new Point2D((backHipWidth * 10) / 2, blockHeightMm - 60) },
-    { from: new Point2D((backHipWidth * 10 + blockWidthMm) / 2, hipDepthMm - 40), to: new Point2D((backHipWidth * 10 + blockWidthMm) / 2, blockHeightMm - 60) },
+    { from: new Point2D(backSideX / 2, hipDepthMm - 40), to: new Point2D(backSideX / 2, blockHeightMm - 60) },
+    { from: new Point2D((frontSideX + frontCfX) / 2, hipDepthMm - 40), to: new Point2D((frontSideX + frontCfX) / 2, blockHeightMm - 60) },
   ];
+
+  const notches: PatternNotch[] = [
+    { x: points.cbHip.x, y: points.cbHip.y, label: 'چرت خط باسن پشت (CB)', angle: 0 },
+    { x: 0, y: Math.min(180, Math.max(40, hipDepthMm - 20)), label: 'چرت زیپ پشت', angle: 0 },
+    { x: points.sideHip.x, y: points.sideHip.y, label: 'چرت خط باسن پهلو پشت', angle: 180 },
+    { x: points.sideWaistBack.x, y: points.sideWaistBack.y, label: 'چرت کمر پهلو پشت', angle: 165 },
+    { x: points.sideWaistFront.x, y: points.sideWaistFront.y, label: 'چرت کمر پهلو جلو', angle: 15 },
+    ...(separatePieces
+      ? [{ x: frontSideX, y: hipDepthMm, label: 'چرت خط باسن پهلو جلو', angle: 0 }]
+      : []),
+    { x: points.cfHip.x, y: points.cfHip.y, label: 'چرت خط باسن جلو (CF)', angle: 180 },
+    { x: points.cfWaist.x, y: points.cfWaist.y, label: 'چرت کمر جلو (CF)', angle: 180 },
+  ];
+
+  const saPadMm = seamAllowanceCm && seamAllowanceCm > 0 ? seamAllowanceCm * 10 : 0;
 
   return {
     blockType: 'SKIRT',
     method,
     fitPreference,
+    seamAllowanceCm,
+    separatePieces,
     Wblock,
     Wtarget,
     deltaW,
@@ -311,10 +387,17 @@ export function draftBasicSkirt(
     backSideSeamLength,
     frontSideSeamLength,
     steps,
-    boundingBox: { minX: 0, minY: -waistRise * 10, width: blockWidthMm, height: blockHeightMm + 20 },
+    boundingBox: {
+      minX: -saPadMm,
+      minY: -waistRise * 10 - saPadMm,
+      width: frontCfX + 2 * saPadMm,
+      height: blockHeightMm + 20 + 2 * saPadMm,
+    },
     constructionLines,
     contours,
+    seamAllowanceContours,
     grainlines,
+    notches,
     darts,
   };
 }

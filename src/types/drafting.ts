@@ -56,6 +56,14 @@ export interface ConstructionLine {
   to: { x: number; y: number; label?: string };
   label?: string;
   type?: 'frame' | 'guide' | 'axis';
+  stepIndex?: number;
+}
+
+export interface PatternNotch {
+  x: number;
+  y: number;
+  label?: string;
+  angle?: number;
 }
 
 export interface ConstructionStep {
@@ -112,18 +120,24 @@ export interface ParametricInput {
   measurements: AnthropometricMeasurements | Record<string, number>;
   postureAdjustments?: PostureAdjustments;
   fitPreference?: FitPreference;
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
 }
 
 export interface PatternGeometry {
   blockType: BlockType;
   method: DraftingMethod;
   fitPreference: FitPreference;
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
   boundingBox: BoundingBox2D;
   steps: ConstructionStep[];
   points: Record<string, { x: number; y: number; label?: string }>;
   constructionLines?: ConstructionLine[];
   contours?: string[];
+  seamAllowanceContours?: string[];
   grainlines?: Array<{ from: { x: number; y: number }; to: { x: number; y: number } }>;
+  notches?: Array<{ x: number; y: number; label?: string; angle?: number }>;
   darts?: Array<Array<{ x: number; y: number }>>;
   exportA4Pdf: () => Promise<Uint8Array>;
   exportA0Pdf: () => Promise<Uint8Array>;

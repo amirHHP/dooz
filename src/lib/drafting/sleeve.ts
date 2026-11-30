@@ -3,17 +3,18 @@
  * Standard Müller & Sohn Tailoring Method (Points 1..23)
  */
 
-import { Point2D, CubicBezier } from './geometry';
+import { Point2D, CubicBezier, computeSeamAllowanceContours } from './geometry';
 import { getFitEase } from './posture';
 import { BodiceDraftResult } from './bodice';
-import { ConstructionStep, DraftingMethod, FitPreference } from '@/types/drafting';
+import {
+  ConstructionLine,
+  ConstructionStep,
+  DraftingMethod,
+  FitPreference,
+  PatternNotch,
+} from '@/types/drafting';
 
-export interface ConstructionLine {
-  from: Point2D;
-  to: Point2D;
-  label?: string;
-  type?: 'frame' | 'guide' | 'axis';
-}
+export type { ConstructionLine };
 
 export interface SleeveMeasurements {
   sleeveLength?: number;
@@ -22,9 +23,17 @@ export interface SleeveMeasurements {
   [key: string]: number | undefined;
 }
 
+export interface SleeveDraftOptions {
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
+}
+
 export interface SleeveDraftResult {
   blockType: 'SLEEVE';
   method: DraftingMethod;
+  fitPreference?: FitPreference;
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
   CapHeight: number;
   BW: number;
   AHtot: number;
@@ -64,13 +73,17 @@ export interface SleeveDraftResult {
   frontScoop: CubicBezier;
   constructionLines: ConstructionLine[];
   contours: string[];
+  seamAllowanceContours?: string[];
+  grainlines?: Array<{ from: Point2D; to: Point2D }>;
+  notches?: PatternNotch[];
   steps: ConstructionStep[];
   boundingBox: { minX: number; minY: number; width: number; height: number };
 }
 
 export function draftBasicSleeve(
   bodiceResult: BodiceDraftResult,
-  sleeveParams: SleeveMeasurements = {}
+  sleeveParams: SleeveMeasurements = {},
+  options: SleeveDraftOptions = {}
 ): SleeveDraftResult {
   const {
     sleeveLength = 58.0,
@@ -208,38 +221,36 @@ export function draftBasicSleeve(
   const slitBottom = new Point2D(slitX, sleeveLengthMm, 'پایین چاک آستین');
   const slitTop = new Point2D(slitX, sleeveLengthMm - slitLengthMm, 'بالای چاک آستین');
 
-  // Construction lines
+  // Construction lines (every line tagged with stepIndex 0..4)
   const constructionLines: ConstructionLine[] = [
-    // Initial Bounding Frame (کادر مستطیل اولیه)
-    { from: frameTopLeft, to: frameTopRight, label: 'کادر مستطیل اولیه (لبه بالا)', type: 'frame' },
-    { from: frameTopRight, to: frameBottomRight, label: 'کادر مستطیل اولیه (راست)', type: 'frame' },
-    { from: frameBottomRight, to: frameBottomLeft, label: 'کادر مستطیل اولیه (لبه مچ)', type: 'frame' },
-    { from: frameBottomLeft, to: frameTopLeft, label: 'کادر مستطیل اولیه (چپ)', type: 'frame' },
+    // Step 0: Initial Bounding Frame & Bicep Line (کادر مستطیل اولیه و خط کف حلقه)
+    { from: frameTopLeft, to: frameTopRight, label: 'کادر مستطیل اولیه (لبه بالا)', type: 'frame', stepIndex: 0 },
+    { from: frameTopRight, to: frameBottomRight, label: 'کادر مستطیل اولیه (راست)', type: 'frame', stepIndex: 0 },
+    { from: frameBottomRight, to: frameBottomLeft, label: 'کادر مستطیل اولیه (لبه مچ)', type: 'frame', stepIndex: 0 },
+    { from: frameBottomLeft, to: frameTopLeft, label: 'کادر مستطیل اولیه (چپ)', type: 'frame', stepIndex: 0 },
+    { from: uBack, to: uFront, label: 'خط کف حلقه (عرض بازو)', type: 'guide', stepIndex: 0 },
 
-    // Center Balance & Grainline Axis (محور مرکزی و راستای پارچه)
-    { from: crownApex, to: centerWrist, label: 'محور مرکزی و راستای پارچه', type: 'axis' },
+    // Step 1: Center Balance Axis & Elbow Line (محور مرکزی و خط آرنج)
+    { from: crownApex, to: centerWrist, label: 'محور مرکزی و راستای پارچه', type: 'axis', stepIndex: 1 },
+    { from: elbowBack, to: elbowFront, label: 'خط آرنج', type: 'guide', stepIndex: 1 },
 
-    // Horizontal Guideline Levels (خطوط مبنا)
-    { from: uBack, to: uFront, label: 'خط کف حلقه (عرض بازو)', type: 'guide' },
-    { from: elbowBack, to: elbowFront, label: 'خط آرنج', type: 'guide' },
-    { from: wristBack, to: wristFront, label: 'خط مچ', type: 'guide' },
+    // Step 2: Crown Guide Triangle Lines & Perpendicular Division Guides (مثلث راهنما و عمودها)
+    { from: uBack, to: crownApex, label: 'راهنمای تاج پشت (شیب پشت)', type: 'guide', stepIndex: 2 },
+    { from: crownApex, to: uFront, label: 'راهنمای تاج جلو (شیب جلو)', type: 'guide', stepIndex: 2 },
+    { from: point8, to: point19, label: 'عمود گودی پشت (نقطه ۸ به ۱۹)', type: 'guide', stepIndex: 2 },
+    { from: point10, to: point20, label: 'عمود برجستگی پشت (نقطه ۱۰ به ۲۰)', type: 'guide', stepIndex: 2 },
+    { from: point11, to: point22, label: 'عمود برجستگی جلو (نقطه ۱۱ به ۲۲)', type: 'guide', stepIndex: 2 },
+    { from: point13, to: point23, label: 'عمود گودی جلو (نقطه ۱۳ به ۲۳)', type: 'guide', stepIndex: 2 },
 
-    // Crown Guide Triangle Lines (مثلث راهنمای تاج)
-    { from: uBack, to: crownApex, label: 'راهنمای تاج پشت (شیب پشت)', type: 'guide' },
-    { from: crownApex, to: uFront, label: 'راهنمای تاج جلو (شیب جلو)', type: 'guide' },
+    // Step 3: Sleeve Cap Curve Control Chords (تراز انحنای تاج آستین)
+    { from: point19, to: point20, label: 'خط تراز هلال تاج پشت', type: 'guide', stepIndex: 3 },
+    { from: point22, to: point23, label: 'خط تراز هلال تاج جلو', type: 'guide', stepIndex: 3 },
 
-    // Crown Division Perpendicular Guides (عمودهای راهنمای انحنا)
-    { from: point8, to: point19, label: 'عمود گودی پشت (نقطه ۸ به ۱۹)', type: 'guide' },
-    { from: point10, to: point20, label: 'عمود برجستگی پشت (نقطه ۱۰ به ۲۰)', type: 'guide' },
-    { from: point11, to: point22, label: 'عمود برجستگی جلو (نقطه ۱۱ به ۲۲)', type: 'guide' },
-    { from: point13, to: point23, label: 'عمود گودی جلو (نقطه ۱۳ به ۲۳)', type: 'guide' },
-
-    // Underarm Seam Lines (خطوط درز زیر دست)
-    { from: uBack, to: wristBack, label: 'درز زیر دست پشت', type: 'guide' },
-    { from: uFront, to: wristFront, label: 'درز زیر دست جلو', type: 'guide' },
-
-    // Wrist Slit Line (خط چاک آستین)
-    { from: slitBottom, to: slitTop, label: 'خط چاک آستین', type: 'guide' },
+    // Step 4: Underarm Seam Lines, Wrist & Slit (خطوط درز زیر دست، مچ و چاک آستین)
+    { from: wristBack, to: wristFront, label: 'خط مچ', type: 'guide', stepIndex: 4 },
+    { from: uBack, to: wristBack, label: 'درز زیر دست پشت', type: 'guide', stepIndex: 4 },
+    { from: uFront, to: wristFront, label: 'درز زیر دست جلو', type: 'guide', stepIndex: 4 },
+    { from: slitBottom, to: slitTop, label: 'خط چاک آستین', type: 'guide', stepIndex: 4 },
   ];
 
   // Closed cut outline of the sleeve block:
@@ -376,9 +387,54 @@ export function draftBasicSleeve(
     },
   ];
 
+  const seamAllowanceCm = options.seamAllowanceCm ?? bodiceResult.seamAllowanceCm;
+  const separatePieces = Boolean(options.separatePieces ?? bodiceResult.separatePieces);
+  const seamAllowanceContours = computeSeamAllowanceContours(contours, seamAllowanceCm);
+  const grainlines = [
+    { from: new Point2D(xApex, capHeightMm * 0.25), to: new Point2D(xApex, sleeveLengthMm - 30) },
+  ];
+
+  // Standard tailoring sleeve notches: crown apex, back double notch, front single notch, elbow & slit
+  const backNotch1Pt = backScoop.evaluate(0.75);
+  const backNotch1Der = backScoop.derivative(0.75);
+  const backNotch2Pt = backCrown.evaluate(0.18);
+  const backNotch2Der = backCrown.derivative(0.18);
+  const frontNotchPt = frontScoop.evaluate(0.28);
+  const frontNotchDer = frontScoop.derivative(0.28);
+
+  const notches: PatternNotch[] = [
+    { x: crownApex.x, y: crownApex.y, label: 'چرت قله تاج (موازی سرشانه)', angle: 90 },
+    {
+      x: backNotch1Pt.x,
+      y: backNotch1Pt.y,
+      label: 'چرت دوتایی پشت تاج ۱',
+      angle: (Math.atan2(backNotch1Der.x, -backNotch1Der.y) * 180) / Math.PI,
+    },
+    {
+      x: backNotch2Pt.x,
+      y: backNotch2Pt.y,
+      label: 'چرت دوتایی پشت تاج ۲',
+      angle: (Math.atan2(backNotch2Der.x, -backNotch2Der.y) * 180) / Math.PI,
+    },
+    {
+      x: frontNotchPt.x,
+      y: frontNotchPt.y,
+      label: 'چرت تکی جلو تاج',
+      angle: (Math.atan2(frontNotchDer.x, -frontNotchDer.y) * 180) / Math.PI,
+    },
+    { x: elbowBack.x, y: elbowBack.y, label: 'چرت آرنج پشت', angle: 0 },
+    { x: elbowFront.x, y: elbowFront.y, label: 'چرت آرنج جلو', angle: 180 },
+    { x: slitBottom.x, y: slitBottom.y, label: 'چرت چاک آستین', angle: -90 },
+  ];
+
+  const saPadMm = seamAllowanceCm && seamAllowanceCm > 0 ? seamAllowanceCm * 10 : 0;
+
   return {
     blockType: 'SLEEVE',
     method,
+    fitPreference,
+    seamAllowanceCm,
+    separatePieces,
     CapHeight,
     BW,
     AHtot,
@@ -391,7 +447,15 @@ export function draftBasicSleeve(
     frontScoop,
     constructionLines,
     contours,
+    seamAllowanceContours,
+    grainlines,
+    notches,
     steps,
-    boundingBox: { minX: 0, minY: 0, width: bicepWidthMm, height: sleeveLengthMm },
+    boundingBox: {
+      minX: -saPadMm,
+      minY: -saPadMm,
+      width: bicepWidthMm + 2 * saPadMm,
+      height: sleeveLengthMm + 2 * saPadMm,
+    },
   };
 }

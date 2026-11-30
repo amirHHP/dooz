@@ -2,9 +2,16 @@
  * Dooz Drafting Engine - Basic Fitted Bodice Block (Müller Method)
  */
 
-import { Point2D } from './geometry';
+import { Point2D, CubicBezier, computeSeamAllowanceContours } from './geometry';
 import { getFitEase } from './posture';
-import { ConstructionLine, ConstructionStep, DraftingMethod, FitPreference, PostureAdjustments } from '@/types/drafting';
+import {
+  ConstructionLine,
+  ConstructionStep,
+  DraftingMethod,
+  FitPreference,
+  PatternNotch,
+  PostureAdjustments,
+} from '@/types/drafting';
 
 export interface BodiceMeasurements {
   bust?: number;
@@ -28,12 +35,16 @@ export interface BodiceDraftOptions {
   posture?: PostureAdjustments;
   frontLength?: number;
   backLength?: number;
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
 }
 
 export interface BodiceDraftResult {
   blockType: 'BODICE';
   method: DraftingMethod;
   fitPreference: FitPreference;
+  seamAllowanceCm?: number;
+  separatePieces?: boolean;
   Wblock: number;
   Da: number;
   Hw: number;
@@ -52,7 +63,9 @@ export interface BodiceDraftResult {
   boundingBox?: { minX: number; minY: number; width: number; height: number };
   constructionLines: ConstructionLine[];
   contours: string[];
+  seamAllowanceContours?: string[];
   grainlines?: Array<{ from: Point2D; to: Point2D }>;
+  notches?: PatternNotch[];
   darts?: Array<Array<Point2D>>;
 }
 
@@ -144,12 +157,13 @@ export function draftBasicBodice(
 
   const Wblock = Rb + Ad + Bb;
   const deltaW = Wblock - (waist + Ew) / 2;
+  const positiveDeltaW = Math.max(0, deltaW);
 
   // Darts suppression allocation
   const cbSuppression = 1.5;
-  const backDartWidth = 0.25 * deltaW;
-  const sideSeamSuppression = 0.40 * deltaW;
-  const frontDartWidth = Math.max(1.5, 0.35 * deltaW - 0.5);
+  const backDartWidth = 0.25 * positiveDeltaW;
+  const sideSeamSuppression = 0.40 * positiveDeltaW;
+  const frontDartWidth = Math.max(1.5, 0.35 * positiveDeltaW - 0.5);
 
   // Armhole perimeter (one armscye: back scye + front scye, typically 42-45cm for size 38)
   const backScyeLen = (Da + underarmDrop) * 0.95 + 2.5;
@@ -172,26 +186,40 @@ export function draftBasicBodice(
   const deltaHip = Whip - Wblock;
   const hipFlare = Math.max(10, (deltaHip > 0 ? (deltaHip / 2) * 10 : 10));
   const backSideHipX = sideSeamX + hipFlare;
-  const frontSideHipX = sideSeamX - hipFlare;
+  const baseFrontSideHipX = sideSeamX - hipFlare;
 
   // Back waist suppression & dart geometry
   const cbIndentMm = posture.swayback ? 20 : 15;
-  const backSideWaistX = sideSeamX - (sideSeamSuppression / 2) * 10;
+  const backSideWaistX = Math.max(cbIndentMm + 40, sideSeamX - (sideSeamSuppression / 2) * 10);
   const backDartCenterX = Rb * 5;
   const backDartApexY = underarmYMm + 20;
-  const backDartHalfW = (backDartWidth * 10) / 2;
+  const backDartHalfW = Math.min((backDartWidth * 10) / 2, Math.max(5, (backSideWaistX - cbIndentMm) * 0.3));
   const backDartBottomY = backHipYMm - 30;
 
   // Front waist-to-hip dart geometry (apex below bust apex, widest at waist, ending 3-5cm above hip line)
-  const frontSideWaistX = sideSeamX + (sideSeamSuppression / 2) * 10;
-  const frontDartCenterX = (Wblock - bustSpan / 2) * 10;
-  const frontDartHalfW = (frontDartWidth * 10) / 2;
-  const frontDartApexY = bustHeight * 10 + 25;
-  const frontDartBottomY = frontHipYMm - 40;
+  const baseFrontSideWaistX = Math.min(blockWidthMm - 40, sideSeamX + (sideSeamSuppression / 2) * 10);
 
   // Back shoulder dart geometry (1.5cm width, 7.5cm depth placed on shoulder seam)
   const backShoulderTipX = (Rb + 1.0) * 10;
   const backShoulderTipY = (Da / 3 + shoulderTipDrop) * 10;
+
+  // Separate Front and Back panels cleanly when separatePieces is enabled so side-hip curves never cross
+  const separatePieces = Boolean(options.separatePieces);
+  const seamAllowanceCm = options.seamAllowanceCm;
+  const panelGap = 80; // 80mm separation gap (matching trouser layout)
+  const backMaxX = Math.max(backSideHipX, sideSeamX, backShoulderTipX);
+  const frontMinX = Math.min(baseFrontSideHipX, sideSeamX, baseFrontSideWaistX);
+  const frontOffsetX = separatePieces ? Math.max(0, backMaxX - frontMinX + panelGap) : 0;
+
+  const frontSideHipX = baseFrontSideHipX + frontOffsetX;
+  const frontSideWaistX = baseFrontSideWaistX + frontOffsetX;
+  const frontSideUnderarmX = sideSeamX + frontOffsetX;
+  const frontCfX = blockWidthMm + frontOffsetX;
+  const frontDartCenterX = (Wblock - bustSpan / 2) * 10 + frontOffsetX;
+  const frontDartHalfW = (frontDartWidth * 10) / 2;
+  const frontDartApexY = bustHeight * 10 + 25;
+  const frontDartBottomY = frontHipYMm - 40;
+
   const backShoulderDx = backShoulderTipX - Hw * 10;
   const backShoulderDy = backShoulderTipY - (-20);
   const backShoulderLen = Math.hypot(backShoulderDx, backShoulderDy);
@@ -220,11 +248,11 @@ export function draftBasicBodice(
   );
 
   // Front neck & shoulder points
-  const frontNeckX = (Wblock - Hw) * 10;
+  const frontNeckX = (Wblock - Hw) * 10 + frontOffsetX;
   const frontNeckY = -15;
-  const frontNeckPitX = blockWidthMm;
+  const frontNeckPitX = frontCfX;
   const frontNeckPitY = (Hw + 0.5) * 10;
-  const frontShoulderTipX = (Rb + Ad + 0.5) * 10;
+  const frontShoulderTipX = (Rb + Ad + 0.5) * 10 + frontOffsetX;
   const frontShoulderTipY = (Da / 3 + shoulderTipDrop + 1.5) * 10;
 
   // Front concave neckline Bézier control points (dipping smoothly down and in toward CF pit)
@@ -243,10 +271,10 @@ export function draftBasicBodice(
     underarmLevel: new Point2D(0, underarmYMm),
     sideSeamUnderarm: new Point2D(sideSeamX, underarmYMm),
     bustApex: new Point2D(frontDartCenterX, bustHeight * 10),
-    cfWaist: new Point2D(blockWidthMm, frontWaistYMm),
+    cfWaist: new Point2D(frontCfX, frontWaistYMm),
     cbWaist: new Point2D(cbIndentMm, waistYMm),
     cbHip: new Point2D(0, backHipYMm),
-    cfHip: new Point2D(blockWidthMm, frontHipYMm),
+    cfHip: new Point2D(frontCfX, frontHipYMm),
     sideHip: new Point2D(sideSeamX, backHipYMm),
     sideHipBack: new Point2D(backSideHipX, backHipYMm),
     sideHipFront: new Point2D(frontSideHipX, frontHipYMm),
@@ -254,6 +282,9 @@ export function draftBasicBodice(
     frontNeckPit: new Point2D(frontNeckPitX, frontNeckPitY),
     frontShoulderTip: new Point2D(frontShoulderTipX, frontShoulderTipY),
   };
+  if (separatePieces) {
+    points.sideSeamUnderarmFront = new Point2D(frontSideUnderarmX, underarmYMm);
+  }
 
   const steps: ConstructionStep[] = [
     {
@@ -310,30 +341,73 @@ export function draftBasicBodice(
     },
   ];
 
-  // Construction lines
+  // Construction lines (every line tagged with accurate stepIndex 0..4)
+  const frontFrameMinX = separatePieces ? frontSideHipX : 0;
   const constructionLines: ConstructionLine[] = [
-    // Initial bounding frame (کادر مستطیل اولیه)
-    { from: new Point2D(0, 0), to: new Point2D(blockWidthMm, 0), label: 'خط گردن / کادر بالایی', type: 'frame' },
-    { from: new Point2D(0, waistYMm), to: new Point2D(blockWidthMm, waistYMm), label: 'خط کمر کادر اولیه', type: 'frame' },
-    { from: new Point2D(0, backHipYMm), to: new Point2D(blockWidthMm, backHipYMm), label: 'خط باسن کادر اولیه', type: 'frame' },
-    { from: new Point2D(0, 0), to: new Point2D(0, backHipYMm), label: 'خط مرکزی پشت (CB)', type: 'frame' },
-    { from: new Point2D(blockWidthMm, 0), to: new Point2D(blockWidthMm, frontHipYMm), label: 'خط مرکزی جلو (CF)', type: 'frame' },
+    // Step 0: Initial bounding frame (کادر مستطیل اولیه) & primary horizontal levels
+    ...(separatePieces
+      ? [
+          { from: new Point2D(0, 0), to: new Point2D(backMaxX, 0), label: 'خط گردن / کادر بالایی پشت', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(0, waistYMm), to: new Point2D(backMaxX, waistYMm), label: 'خط کمر کادر اولیه پشت', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(0, backHipYMm), to: new Point2D(backMaxX, backHipYMm), label: 'خط باسن کادر اولیه پشت', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(frontFrameMinX, 0), to: new Point2D(frontCfX, 0), label: 'خط گردن / کادر بالایی جلو', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(frontFrameMinX, frontWaistYMm), to: new Point2D(frontCfX, frontWaistYMm), label: 'خط کمر کادر اولیه جلو', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(frontFrameMinX, frontHipYMm), to: new Point2D(frontCfX, frontHipYMm), label: 'خط باسن کادر اولیه جلو', type: 'frame' as const, stepIndex: 0 },
+        ]
+      : [
+          { from: new Point2D(0, 0), to: new Point2D(frontCfX, 0), label: 'خط گردن / کادر بالایی', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(0, waistYMm), to: new Point2D(frontCfX, waistYMm), label: 'خط کمر کادر اولیه', type: 'frame' as const, stepIndex: 0 },
+          { from: new Point2D(0, backHipYMm), to: new Point2D(frontCfX, backHipYMm), label: 'خط باسن کادر اولیه', type: 'frame' as const, stepIndex: 0 },
+        ]),
+    { from: new Point2D(0, 0), to: new Point2D(0, backHipYMm), label: 'خط مرکزی پشت (CB)', type: 'frame', stepIndex: 0 },
+    { from: new Point2D(frontCfX, 0), to: new Point2D(frontCfX, frontHipYMm), label: 'خط مرکزی جلو (CF)', type: 'frame', stepIndex: 0 },
 
-    // Distinct horizontal guide levels
-    { from: new Point2D(0, underarmYMm), to: new Point2D(blockWidthMm, underarmYMm), label: 'خط کف حلقه آستین', type: 'guide' },
-    { from: new Point2D(0, waistYMm), to: new Point2D(blockWidthMm, waistYMm), label: 'خط کمر', type: 'guide' },
-    { from: new Point2D(0, backHipYMm), to: new Point2D(blockWidthMm, backHipYMm), label: 'خط باسن', type: 'guide' },
-    { from: new Point2D(Rb * 10, bustHeight * 10), to: new Point2D(blockWidthMm, bustHeight * 10), label: 'خط بلندی سینه', type: 'guide' },
+    // Distinct horizontal guide levels (Step 0)
+    { from: new Point2D(0, underarmYMm), to: new Point2D(separatePieces ? backMaxX : frontCfX, underarmYMm), label: 'خط کف حلقه آستین', type: 'guide', stepIndex: 0 },
+    { from: new Point2D(0, waistYMm), to: new Point2D(separatePieces ? backMaxX : frontCfX, waistYMm), label: 'خط کمر', type: 'guide', stepIndex: 0 },
+    { from: new Point2D(0, backHipYMm), to: new Point2D(separatePieces ? backMaxX : frontCfX, backHipYMm), label: 'خط باسن', type: 'guide', stepIndex: 0 },
 
-    // Vertical lines
-    { from: new Point2D(0, 0), to: new Point2D(0, backHipYMm), label: 'خط مرکزی پشت (CB)', type: 'axis' },
-    { from: new Point2D(blockWidthMm, 0), to: new Point2D(blockWidthMm, frontHipYMm), label: 'خط مرکزی جلو (CF)', type: 'axis' },
-    { from: new Point2D(sideSeamX, underarmYMm), to: new Point2D(sideSeamX, backHipYMm), label: 'خط پهلو', type: 'axis' },
-    { from: new Point2D(frontDartCenterX, bustHeight * 10), to: new Point2D(frontDartCenterX, frontHipYMm), label: 'محور پنس بزرگ زیر سینه', type: 'axis' },
-    { from: new Point2D(backDartCenterX, underarmYMm), to: new Point2D(backDartCenterX, backHipYMm), label: 'محور پنس کمر پشت', type: 'guide' },
-    { from: new Point2D(Rb * 10, 0), to: new Point2D(Rb * 10, underarmYMm), label: 'خط راهنمای کارور پشت', type: 'guide' },
-    { from: new Point2D((Rb + Ad) * 10, 0), to: new Point2D((Rb + Ad) * 10, underarmYMm), label: 'خط راهنمای کارور جلو', type: 'guide' },
+    // Vertical CB / CF axes (Step 0)
+    { from: new Point2D(0, 0), to: new Point2D(0, backHipYMm), label: 'خط مرکزی پشت (CB)', type: 'axis', stepIndex: 0 },
+    { from: new Point2D(frontCfX, 0), to: new Point2D(frontCfX, frontHipYMm), label: 'خط مرکزی جلو (CF)', type: 'axis', stepIndex: 0 },
+
+    // Step 1: Back neck & shoulder construction guides
+    { from: new Point2D(Rb * 10, 0), to: new Point2D(Rb * 10, underarmYMm), label: 'خط راهنمای کارور پشت', type: 'guide', stepIndex: 1 },
+    { from: points.backNeck, to: points.backShoulderTip, label: 'خط شیب سرشانه پشت', type: 'guide', stepIndex: 1 },
+
+    // Step 2: Bust level & front bust dart guides
+    { from: new Point2D(Rb * 10 + frontOffsetX, bustHeight * 10), to: new Point2D(frontCfX, bustHeight * 10), label: 'خط بلندی سینه', type: 'guide', stepIndex: 2 },
+    { from: points.frontNeck, to: points.bustApex, label: 'خط راهنمای پنس سینه', type: 'guide', stepIndex: 2 },
+
+    // Step 3: Front across chest, armhole & side seam axis
+    { from: new Point2D((Rb + Ad) * 10 + frontOffsetX, 0), to: new Point2D((Rb + Ad) * 10 + frontOffsetX, underarmYMm), label: 'خط راهنمای کارور جلو', type: 'guide', stepIndex: 3 },
+    { from: new Point2D(sideSeamX, underarmYMm), to: new Point2D(sideSeamX, backHipYMm), label: 'خط پهلو', type: 'axis', stepIndex: 3 },
+    ...(separatePieces
+      ? [
+          { from: new Point2D(frontSideUnderarmX, underarmYMm), to: new Point2D(frontSideUnderarmX, frontHipYMm), label: 'خط پهلو جلو', type: 'axis' as const, stepIndex: 3 },
+          { from: new Point2D(frontFrameMinX, underarmYMm), to: new Point2D(frontCfX, underarmYMm), label: 'خط کف حلقه آستین جلو', type: 'guide' as const, stepIndex: 3 },
+        ]
+      : []),
+
+    // Step 4: Waist-to-hip dart axes
+    { from: new Point2D(frontDartCenterX, bustHeight * 10), to: new Point2D(frontDartCenterX, frontHipYMm), label: 'محور پنس بزرگ زیر سینه', type: 'axis', stepIndex: 4 },
+    { from: new Point2D(backDartCenterX, underarmYMm), to: new Point2D(backDartCenterX, backHipYMm), label: 'محور پنس کمر پشت', type: 'guide', stepIndex: 4 },
   ];
+
+  // Armhole Bézier curves (used for both contours and exact armhole pitch notches)
+  const backArmholeCurve = new CubicBezier(
+    points.backShoulderTip,
+    new Point2D(Rb * 10 + 2, points.backShoulderTip.y + 15),
+    new Point2D(Rb * 10, points.sideSeamUnderarm.y - 15),
+    points.sideSeamUnderarm
+  );
+  const frontArmholeStart = new Point2D(frontSideUnderarmX, underarmYMm);
+  const frontArmholeCurve = new CubicBezier(
+    frontArmholeStart,
+    new Point2D(frontSideUnderarmX + 10, underarmYMm - 5),
+    new Point2D((Rb + Ad) * 10 + frontOffsetX, underarmYMm - 20),
+    points.frontShoulderTip
+  );
 
   // Contours: closed clean cut outline SVG paths extending from shoulder to hip line
   const backContour = [
@@ -343,7 +417,7 @@ export function draftBasicBodice(
     `L ${backShoulderDartApex.x.toFixed(1)} ${backShoulderDartApex.y.toFixed(1)}`,
     `L ${backShoulderDart2.x.toFixed(1)} ${backShoulderDart2.y.toFixed(1)}`,
     `L ${points.backShoulderTip.x.toFixed(1)} ${points.backShoulderTip.y.toFixed(1)}`,
-    `C ${(Rb * 10 + 2).toFixed(1)} ${(points.backShoulderTip.y + 15).toFixed(1)}, ${(Rb * 10).toFixed(1)} ${(points.sideSeamUnderarm.y - 15).toFixed(1)}, ${points.sideSeamUnderarm.x.toFixed(1)} ${points.sideSeamUnderarm.y.toFixed(1)}`,
+    `C ${backArmholeCurve.c1.x.toFixed(1)} ${backArmholeCurve.c1.y.toFixed(1)}, ${backArmholeCurve.c2.x.toFixed(1)} ${backArmholeCurve.c2.y.toFixed(1)}, ${points.sideSeamUnderarm.x.toFixed(1)} ${points.sideSeamUnderarm.y.toFixed(1)}`,
     `L ${backSideWaistX.toFixed(1)} ${waistYMm.toFixed(1)}`,
     `C ${(backSideWaistX + 3).toFixed(1)} ${(waistYMm + hipDepthMm * 0.35).toFixed(1)}, ${(backSideHipX + 2).toFixed(1)} ${(waistYMm + hipDepthMm * 0.75).toFixed(1)}, ${backSideHipX.toFixed(1)} ${backHipYMm.toFixed(1)}`,
     `L 0.0 ${backHipYMm.toFixed(1)}`,
@@ -357,9 +431,9 @@ export function draftBasicBodice(
     `L ${points.cfWaist.x.toFixed(1)} ${points.cfWaist.y.toFixed(1)}`,
     `L ${points.cfWaist.x.toFixed(1)} ${frontHipYMm.toFixed(1)}`,
     `L ${frontSideHipX.toFixed(1)} ${frontHipYMm.toFixed(1)}`,
-    `C ${(frontSideHipX - 2).toFixed(1)} ${(frontHipYMm - hipDepthMm * 0.25).toFixed(1)}, ${(frontSideWaistX - 3).toFixed(1)} ${(waistYMm + hipDepthMm * 0.35).toFixed(1)}, ${frontSideWaistX.toFixed(1)} ${waistYMm.toFixed(1)}`,
-    `L ${points.sideSeamUnderarm.x.toFixed(1)} ${points.sideSeamUnderarm.y.toFixed(1)}`,
-    `C ${(points.sideSeamUnderarm.x + 10).toFixed(1)} ${(points.sideSeamUnderarm.y - 5).toFixed(1)}, ${((Rb + Ad) * 10).toFixed(1)} ${(points.sideSeamUnderarm.y - 20).toFixed(1)}, ${frontShoulderTipX.toFixed(1)} ${frontShoulderTipY.toFixed(1)}`,
+    `C ${(frontSideHipX - 2).toFixed(1)} ${(frontHipYMm - hipDepthMm * 0.25).toFixed(1)}, ${(frontSideWaistX - 3).toFixed(1)} ${(frontWaistYMm + hipDepthMm * 0.35).toFixed(1)}, ${frontSideWaistX.toFixed(1)} ${frontWaistYMm.toFixed(1)}`,
+    `L ${frontSideUnderarmX.toFixed(1)} ${underarmYMm.toFixed(1)}`,
+    `C ${frontArmholeCurve.c1.x.toFixed(1)} ${frontArmholeCurve.c1.y.toFixed(1)}, ${frontArmholeCurve.c2.x.toFixed(1)} ${frontArmholeCurve.c2.y.toFixed(1)}, ${frontShoulderTipX.toFixed(1)} ${frontShoulderTipY.toFixed(1)}`,
     `L ${(frontShoulderTipX + 15).toFixed(1)} ${(frontShoulderTipY - 5).toFixed(1)}`,
     `L ${points.bustApex.x.toFixed(1)} ${points.bustApex.y.toFixed(1)}`,
     `L ${(frontNeckX - 10).toFixed(1)} ${(frontNeckY + 5).toFixed(1)}`,
@@ -369,6 +443,7 @@ export function draftBasicBodice(
   ].join(' ');
 
   const contours = [backContour, frontContour];
+  const seamAllowanceContours = computeSeamAllowanceContours(contours, seamAllowanceCm);
 
   const darts = [
     // Back waist-to-hip dart
@@ -404,10 +479,39 @@ export function draftBasicBodice(
     { from: new Point2D(frontDartCenterX, points.bustApex.y + 30), to: new Point2D(frontDartCenterX, frontHipYMm - 30) },
   ];
 
+  // Rich tailoring notches: armhole pitch points (double back, single front) + waist/hip alignment
+  const backPitch1 = backArmholeCurve.evaluate(0.56);
+  const backPitch1Der = backArmholeCurve.derivative(0.56);
+  const backPitch1Angle = (Math.atan2(backPitch1Der.x, -backPitch1Der.y) * 180) / Math.PI;
+  const backPitch2 = backArmholeCurve.evaluate(0.64);
+  const backPitch2Der = backArmholeCurve.derivative(0.64);
+  const backPitch2Angle = (Math.atan2(backPitch2Der.x, -backPitch2Der.y) * 180) / Math.PI;
+  const frontPitch = frontArmholeCurve.evaluate(0.38);
+  const frontPitchDer = frontArmholeCurve.derivative(0.38);
+  const frontPitchAngle = (Math.atan2(frontPitchDer.x, -frontPitchDer.y) * 180) / Math.PI;
+
+  const notches: PatternNotch[] = [
+    { x: backPitch1.x, y: backPitch1.y, label: 'چرت موازنه حلقه پشت ۱', angle: backPitch1Angle },
+    { x: backPitch2.x, y: backPitch2.y, label: 'چرت موازنه حلقه پشت ۲', angle: backPitch2Angle },
+    { x: frontPitch.x, y: frontPitch.y, label: 'چرت موازنه حلقه جلو', angle: frontPitchAngle },
+    { x: points.cbWaist.x, y: points.cbWaist.y, label: 'چرت کمر پشت (CB)', angle: 0 },
+    { x: points.cbHip.x, y: points.cbHip.y, label: 'چرت باسن پشت (CB)', angle: 0 },
+    { x: backSideWaistX, y: waistYMm, label: 'چرت کمر پهلو پشت', angle: 180 },
+    { x: backSideHipX, y: backHipYMm, label: 'چرت باسن پهلو پشت', angle: 180 },
+    { x: frontSideWaistX, y: frontWaistYMm, label: 'چرت کمر پهلو جلو', angle: 0 },
+    { x: frontSideHipX, y: frontHipYMm, label: 'چرت باسن پهلو جلو', angle: 0 },
+    { x: points.cfWaist.x, y: points.cfWaist.y, label: 'چرت کمر جلو (CF)', angle: 180 },
+    { x: points.cfHip.x, y: points.cfHip.y, label: 'چرت باسن جلو (CF)', angle: 180 },
+  ];
+
+  const saPadMm = seamAllowanceCm && seamAllowanceCm > 0 ? seamAllowanceCm * 10 : 0;
+
   return {
     blockType: 'BODICE',
     method,
     fitPreference,
+    seamAllowanceCm,
+    separatePieces,
     Wblock,
     Da,
     Hw,
@@ -423,10 +527,17 @@ export function draftBasicBodice(
     totalArmholePerimeter,
     points,
     steps,
-    boundingBox: { minX: 0, minY: -20, width: Wblock * 10, height: (effectiveBL + frontLengthOffset + actualHipDepth) * 10 + 20 },
+    boundingBox: {
+      minX: -saPadMm,
+      minY: -20 - saPadMm,
+      width: frontCfX + 2 * saPadMm,
+      height: (effectiveBL + frontLengthOffset + actualHipDepth) * 10 + 20 + 2 * saPadMm,
+    },
     constructionLines,
     contours,
+    seamAllowanceContours,
     grainlines,
+    notches,
     darts,
   };
 }
