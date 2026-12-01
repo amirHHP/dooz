@@ -1,209 +1,287 @@
 "use client";
 
-import React, { useState } from "react";
-
-export interface WizardStep3Data {
-  coverImage: string;
-  technicalFlatFront: string;
-  technicalFlatBack: string;
-  galleryImages: string[];
-}
+import React from "react";
+import {
+  CheckCircle2,
+  Coins,
+  Loader2,
+  Printer,
+  Save,
+  Send,
+  ShieldCheck,
+  AlertCircle,
+} from "lucide-react";
+import { calculatePurchaseSplit } from "@/lib/ledger";
+import { formatToman, toLatinDigits, toPersianDigits } from "@/lib/format";
+import { PatternWizardFormData } from "@/components/creator/wizard-types";
+import { CATEGORY_LABELS_FA, ProductCategory } from "@/types/marketplace";
+import { METHOD_LABEL_FA } from "@/components/creator/creator-constants";
 
 interface WizardStep3Props {
-  data: WizardStep3Data;
-  onChange: (fields: Partial<WizardStep3Data>) => void;
+  data: PatternWizardFormData;
+  onChange: (fields: Partial<PatternWizardFormData>) => void;
   errors?: Record<string, string>;
+  submitError?: string | null;
+  onSaveDraft: () => void;
+  onPublish: () => void;
+  isSubmitting: boolean;
 }
 
-export function WizardStep3({ data, onChange, errors }: WizardStep3Props) {
-  const [activeTab, setActiveTab] = useState<"FRONT" | "BACK">("FRONT");
-  const [newGalleryUrl, setNewGalleryUrl] = useState("");
+export function WizardStep3({
+  data,
+  onChange,
+  errors,
+  submitError,
+  onSaveDraft,
+  onPublish,
+  isSubmitting,
+}: WizardStep3Props) {
+  const isFree = data.price === 0;
+  const digitalSplit = calculatePurchaseSplit(data.price);
+  const printRoyaltyToman = data.printEnabled ? Math.floor(data.printAddonPrice * 0.15) : 0;
+  const totalPrintedCreatorEarnings = digitalSplit.creatorEarningsToman + printRoyaltyToman;
+  const buyerPrintedPatternAndPrintTotal = data.price + (data.printEnabled ? data.printAddonPrice : 0);
 
-  const handleAddGalleryImage = () => {
-    if (newGalleryUrl.trim()) {
-      onChange({
-        galleryImages: [...data.galleryImages, newGalleryUrl.trim()],
-      });
-      setNewGalleryUrl("");
+  const handlePriceInput = (raw: string) => {
+    const digits = toLatinDigits(raw).replace(/[^\d]/g, "");
+    const clean = Math.max(0, Number(digits) || 0);
+    onChange({ price: clean });
+  };
+
+  const handleToggleFree = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.checked) {
+      onChange({ price: 0 });
+    } else {
+      onChange({ price: 220000 });
     }
   };
 
-  const handleRemoveGalleryImage = (index: number) => {
-    onChange({
-      galleryImages: data.galleryImages.filter((_, i) => i !== index),
-    });
-  };
-
   return (
-    <div className="space-y-6 text-right" dir="rtl">
+    <div className="space-y-8 text-right" dir="rtl">
       <div>
-        <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-          مرحله ۳: تصویر شاخص و اسکچ‌های وکتور فنی (Technical Flats)
-        </h3>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          تصویر تن‌پوش واقعی و نقشه‌های خطی جلو و پشت لباس را جهت راهنمایی خریداران و خیاطان بارگذاری کنید.
+        <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">
+          مرحله ۳: قیمت‌گذاری و درآمد
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+          قیمت فایل الگوی خود را تعیین کنید و سهم دقیق خودتان را از فروش فایل دیجیتال و نسخه پرینت‌شده ببینید.
         </p>
       </div>
 
-      {/* Cover Image */}
-      <div className="space-y-2">
-        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
-          تصویر شاخص کاور (Cover Photograph) <span className="text-rose-500">*</span>
+      {/* Free Toggle */}
+      <div className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between gap-4">
+        <div>
+          <div className="font-bold text-sm text-slate-900 dark:text-white">
+            انتشار رایگان فایل الگو (برای معرفی برند و جذب خریدار)
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            الگوهای رایگان فایل دیجیتال را رایگان در دسترس کاربران می‌گذارند؛ در صورت فعال بودن چاپ، حق‌التالیف نسخه پرینت‌شده همچنان به شما تعلق می‌گیرد.
+          </p>
+        </div>
+        <label className="relative inline-flex items-center cursor-pointer shrink-0">
+          <input
+            type="checkbox"
+            checked={isFree}
+            onChange={handleToggleFree}
+            className="sr-only peer"
+          />
+          <div className="w-12 h-6 bg-slate-300 dark:bg-slate-700 rounded-full peer peer-checked:bg-teal-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-6" />
         </label>
-        <div className="flex gap-4 items-start">
-          <div className="flex-1 space-y-2">
+      </div>
+
+      {/* Price Input & Quick Chips */}
+      {!isFree && (
+        <div className="space-y-3">
+          <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
+            قیمت فروش فایل دیجیتال الگو (تومان) <span className="text-rose-500">*</span>
+          </label>
+          <div className="relative">
             <input
               type="text"
+              inputMode="numeric"
               dir="ltr"
-              value={data.coverImage}
-              onChange={(e) => onChange({ coverImage: e.target.value })}
-              placeholder="https://... یا /images/patterns/trench.jpg"
-              className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500 transition-all text-sm font-mono"
+              value={data.price}
+              onChange={(e) => handlePriceInput(e.target.value)}
+              placeholder="250000"
+              className="w-full px-4 py-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500 text-base font-black text-left"
             />
-            <div className="flex gap-2">
+            <span className="absolute right-4 top-3.5 text-sm text-slate-400 font-semibold">
+              تومان
+            </span>
+          </div>
+          {errors?.price && (
+            <p className="text-xs text-rose-600 font-bold">{errors.price}</p>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            {[100000, 180000, 250000, 350000, 450000].map((quick) => (
               <button
+                key={quick}
                 type="button"
-                onClick={() => onChange({ coverImage: "/images/patterns/casual-trench-coat-raglan.svg" })}
-                className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 transition-colors"
+                onClick={() => onChange({ price: quick })}
+                className={`text-xs px-3.5 py-2 rounded-xl border transition-all ${
+                  data.price === quick
+                    ? "border-teal-500 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200 font-black shadow-sm"
+                    : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
               >
-                نمونه ۱: ترنچ کت
+                {formatToman(quick)}
               </button>
-              <button
-                type="button"
-                onClick={() => onChange({ coverImage: "/images/patterns/princess-seam-evening-dress.svg" })}
-                className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 transition-colors"
-              >
-                نمونه ۲: پیراهن شب
-              </button>
-            </div>
-            {errors?.coverImage && (
-              <p className="text-xs text-rose-500 font-medium">{errors.coverImage}</p>
-            )}
-          </div>
-
-          {/* Thumbnail preview */}
-          <div className="w-24 h-24 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800 overflow-hidden flex items-center justify-center shrink-0">
-            {data.coverImage ? (
-              <img
-                src={data.coverImage}
-                alt="پیش‌نمایش کاور"
-                className="w-full h-full object-cover"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = "none";
-                }}
-              />
-            ) : (
-              <span className="text-[10px] text-slate-400 text-center px-1">بدون تصویر</span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Technical Flat Vector Sketches */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
-            اسکچ‌های فنی خطی (Technical Flat Vector Illustrations) <span className="text-rose-500">*</span>
-          </label>
-          <div className="flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setActiveTab("FRONT")}
-              className={`px-3 py-1 rounded-md transition-all ${
-                activeTab === "FRONT"
-                  ? "bg-white dark:bg-slate-900 font-bold shadow-sm text-teal-600 dark:text-teal-400"
-                  : "text-slate-600 dark:text-slate-400"
-              }`}
-            >
-              نمای روبرو (Front)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("BACK")}
-              className={`px-3 py-1 rounded-md transition-all ${
-                activeTab === "BACK"
-                  ? "bg-white dark:bg-slate-900 font-bold shadow-sm text-teal-600 dark:text-teal-400"
-                  : "text-slate-600 dark:text-slate-400"
-              }`}
-            >
-              نمای پشت (Back)
-            </button>
-          </div>
-        </div>
-
-        {activeTab === "FRONT" ? (
-          <div className="space-y-2">
-            <textarea
-              rows={4}
-              dir="ltr"
-              value={data.technicalFlatFront}
-              onChange={(e) => onChange({ technicalFlatFront: e.target.value })}
-              placeholder="کد وکتور SVG یا آدرس تصویر خطی نمای روبرو..."
-              className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500 transition-all text-xs font-mono resize-y"
-            />
-            <p className="text-xs text-slate-400">
-              خطوط درز، ساسون‌های جلو، جادکمه‌ها و یقه در نمای جلو به نمایش درمی‌آیند.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <textarea
-              rows={4}
-              dir="ltr"
-              value={data.technicalFlatBack}
-              onChange={(e) => onChange({ technicalFlatBack: e.target.value })}
-              placeholder="کد وکتور SVG یا آدرس تصویر خطی نمای پشت..."
-              className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500 transition-all text-xs font-mono resize-y"
-            />
-            <p className="text-xs text-slate-400">
-              چاک پشت، ساسون‌های گودی کمر و درز میانی پشت در این بخش مشخص می‌شوند.
-            </p>
-          </div>
-        )}
-      </div>
-
-      {/* Gallery Images */}
-      <div className="space-y-2">
-        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
-          تصاویر گالری تن‌پوش و جزئیات دوخت
-        </label>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            dir="ltr"
-            value={newGalleryUrl}
-            onChange={(e) => setNewGalleryUrl(e.target.value)}
-            placeholder="آدرس اینترنتی تصویر تکمیلی..."
-            className="flex-1 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500 text-xs font-mono"
-          />
-          <button
-            type="button"
-            onClick={handleAddGalleryImage}
-            className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold hover:bg-slate-800 transition-colors"
-          >
-            افزودن
-          </button>
-        </div>
-
-        {data.galleryImages.length > 0 && (
-          <div className="flex flex-wrap gap-2 pt-2">
-            {data.galleryImages.map((img, idx) => (
-              <div
-                key={idx}
-                className="relative group w-16 h-16 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800"
-              >
-                <img src={img} alt={`گالری ${idx + 1}`} className="w-full h-full object-cover" />
-                <button
-                  type="button"
-                  onClick={() => handleRemoveGalleryImage(idx)}
-                  className="absolute inset-0 bg-rose-900/80 text-white flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity"
-                >
-                  حذف
-                </button>
-              </div>
             ))}
           </div>
-        )}
+        </div>
+      )}
+
+      {/* Dual Revenue Breakdown Card */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Card A: Digital Sale Breakdown */}
+        <div className="p-5 rounded-3xl border border-teal-200 dark:border-teal-900/60 bg-gradient-to-br from-teal-50/70 to-emerald-50/30 dark:from-teal-950/25 dark:to-emerald-950/15 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-black text-sm text-teal-950 dark:text-teal-100">
+              <Coins className="w-4 h-4 text-teal-600" />
+              <span>فروش فایل دیجیتال</span>
+            </div>
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-teal-100 dark:bg-teal-900/70 text-teal-800 dark:text-teal-200">
+              ۸۰٪ سهم طراح / ۲۰٪ کارمزد دوز
+            </span>
+          </div>
+
+          <div className="space-y-2.5 text-xs">
+            <div className="flex items-center justify-between py-1.5 border-b border-teal-100 dark:border-teal-900/40">
+              <span className="text-slate-600 dark:text-slate-300">قیمت الگو برای خریدار:</span>
+              <span className="font-bold text-slate-900 dark:text-white">
+                {isFree ? "رایگان" : formatToman(digitalSplit.priceToman)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-1.5 border-b border-teal-100 dark:border-teal-900/40">
+              <span className="text-slate-600 dark:text-slate-300">کارمزد پلتفرم دوز (۲۰٪):</span>
+              <span className="font-semibold text-slate-500 dark:text-slate-400">
+                {formatToman(digitalSplit.platformFeeToman)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <span className="font-bold text-emerald-800 dark:text-emerald-300">
+                درآمد خالص شما به ازای هر فروش دیجیتال:
+              </span>
+              <span className="text-lg font-black text-emerald-700 dark:text-emerald-300">
+                {formatToman(digitalSplit.creatorEarningsToman)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Card B: Printed Version Breakdown */}
+        <div
+          className={`p-5 rounded-3xl border space-y-4 ${
+            data.printEnabled
+              ? "border-indigo-200 dark:border-indigo-900/60 bg-gradient-to-br from-indigo-50/70 to-slate-50/60 dark:from-indigo-950/25 dark:to-slate-900"
+              : "border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 opacity-75"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-black text-sm text-indigo-950 dark:text-indigo-100">
+              <Printer className="w-4 h-4 text-indigo-600" />
+              <span>فروش نسخه پرینت‌شده</span>
+            </div>
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200">
+              {data.printEnabled ? "۸۰٪ الگو + ۱۵٪ حق‌التالیف چاپ" : "غیرفعال در مرحله ۲"}
+            </span>
+          </div>
+
+          {data.printEnabled ? (
+            <div className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between py-1.5 border-b border-indigo-100 dark:border-indigo-900/40">
+                <span className="text-slate-600 dark:text-slate-300">
+                  پرداختی خریدار (الگو + پلاتر کاغذی):
+                </span>
+                <span className="font-bold text-slate-900 dark:text-white">
+                  {formatToman(buyerPrintedPatternAndPrintTotal)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-1.5 border-b border-indigo-100 dark:border-indigo-900/40">
+                <span className="text-slate-600 dark:text-slate-300">
+                  ۸۰٪ قیمت پایه + ۱۵٪ حق چاپ ({formatToman(data.printAddonPrice)}):
+                </span>
+                <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                  {formatToman(digitalSplit.creatorEarningsToman)} + {formatToman(printRoyaltyToman)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <span className="font-bold text-indigo-900 dark:text-indigo-200">
+                  درآمد خالص شما از هر سفارش پرینت‌شده:
+                </span>
+                <span className="text-lg font-black text-indigo-700 dark:text-indigo-300">
+                  {formatToman(totalPrintedCreatorEarnings)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 pt-1">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>بدون کسر هزینه چاپ، کاغذ یا پست از طراح!</span>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              فروش نسخه پرینت‌شده برای این الگو غیرفعال است. در صورت تمایل می‌توانید به مرحله ۲ برگردید و بدون هیچ هزینه‌ای آن را فعال کنید تا خیاطان امکان سفارش کاغذی پلاتر را داشته باشند.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Summary Checklist Card */}
+      <div className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/30 flex flex-col sm:flex-row sm:items-center gap-4">
+        <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 shrink-0">
+          <img src={data.coverImage} alt={data.title || "کاور الگو"} className="w-full h-full object-cover" />
+        </div>
+        <div className="flex-1 min-w-0 space-y-1">
+          <div className="font-black text-sm text-slate-900 dark:text-white truncate">
+            {data.title || "عنوان الگو وارد نشده"}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+            <span>{CATEGORY_LABELS_FA[data.category as ProductCategory] || data.category}</span>
+            <span>•</span>
+            <span>متد {METHOD_LABEL_FA[data.draftingMethod] || data.draftingMethod}</span>
+            <span>•</span>
+            <span>
+              سایزها: {data.supportedSizes.map((s) => toPersianDigits(s)).join("، ")}
+            </span>
+            <span>•</span>
+            <span>{data.hasSeamAllowance ? "دارای زاپاس دوخت" : "بدون زاپاس دوخت"}</span>
+          </div>
+        </div>
+        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+          <CheckCircle2 className="w-4 h-4" />
+          <span>آماده ثبت در دوز</span>
+        </div>
+      </div>
+
+      {/* Inline API / Validation Error */}
+      {submitError && (
+        <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-bold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{submitError}</span>
+        </div>
+      )}
+
+      {/* Action Buttons */}
+      <div className="pt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={onSaveDraft}
+          disabled={isSubmitting}
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+        >
+          {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+          <span>ذخیره پیش‌نویس</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onPublish}
+          disabled={isSubmitting}
+          className="inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-xl bg-gradient-to-l from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-black text-sm shadow-lg shadow-teal-500/20 transition-all disabled:opacity-50"
+        >
+          {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+          <span>{isSubmitting ? "در حال انتشار..." : "انتشار در مارکت‌پلیس"}</span>
+        </button>
       </div>
     </div>
   );

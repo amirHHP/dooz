@@ -1,188 +1,628 @@
 "use client";
 
-import React from "react";
-
-export interface WizardStep2Data {
-  draftingMethod: "MULLER" | "METRIC" | "GRLAWEIN";
-  baseBlock: "BODICE" | "SKIRT" | "SLEEVE" | "TROUSER";
-  fitType: "TIGHT" | "CLASSIC" | "LOOSE";
-  difficulty: "BEGINNER" | "INTERMEDIATE" | "ADVANCED";
-}
+import React, { useState } from "react";
+import {
+  FileText,
+  Sliders,
+  Printer,
+  Plus,
+  Trash2,
+  Check,
+  Sparkles,
+  Ruler,
+  Scissors,
+} from "lucide-react";
+import { PatternWizardFormData } from "@/components/creator/wizard-types";
+import {
+  BASE_BLOCK_OPTIONS,
+  RECOMMENDED_FABRIC_SUGGESTIONS,
+  SUPPORTED_SIZE_OPTIONS,
+} from "@/components/creator/creator-constants";
+import { FileUploadDropzone } from "@/components/creator/file-upload-dropzone";
+import { formatToman, toLatinDigits, toPersianDigits } from "@/lib/format";
 
 interface WizardStep2Props {
-  data: WizardStep2Data;
-  onChange: (fields: Partial<WizardStep2Data>) => void;
+  data: PatternWizardFormData;
+  onChange: (fields: Partial<PatternWizardFormData>) => void;
   errors?: Record<string, string>;
 }
 
-export const DRAFTING_METHODS = [
-  {
-    id: "MULLER" as const,
-    name: "متد مولر آلمان (Müller & Sohn)",
-    badge: "دقت بالا و صنعتی",
-    desc: "دقیق‌ترین متد الگوکشی برای کت، مانتو، پالتو و لباس‌های اندامی با فرمول‌های دقیق آناتومیک کارور و کف حلقه.",
-  },
-  {
-    id: "METRIC" as const,
-    name: "متد متریک انگلیس (Aldrich Metric)",
-    badge: "مدرن و سریع",
-    desc: "محاسبات ساده و تقارن متوازن جلو و پشت، استاندارد در طراحی صنعتی و تولید انبوه شومیز و پیراهن‌های روزمره.",
-  },
-  {
-    id: "GRLAWEIN" as const,
-    name: "متد گرلاوین فرانسه (Grlawein)",
-    badge: "قالب تن بدون پرو",
-    desc: "اندازه‌گیری دقیق بلندی بالاتنه جلو و پشت، بی‌نقص برای پیراهن‌های شب، برش‌های پرنسسی و لباس‌های بدون آستین.",
-  },
-];
+export function WizardStep2({ data, onChange, errors }: WizardStep2Props) {
+  const [customFabricInput, setCustomFabricInput] = useState("");
+  const isParametric = data.attachmentType === "PARAMETRIC_PRESET";
 
-export const BASE_BLOCKS = [
-  { id: "BODICE" as const, label: "بالاتنه و پیراهن (Bodice)", desc: "پایه اصلی انواع مانتو، کت، بلوز و پیراهن" },
-  { id: "SKIRT" as const, label: "دامن (Skirt)", desc: "پایه انواع دامن‌های فون، ترک و راسته" },
-  { id: "SLEEVE" as const, label: "آستین (Sleeve)", desc: "آستین رگلان، کلوش، پاکتی و کتی" },
-  { id: "TROUSER" as const, label: "شلوار (Trouser)", desc: "شلوار فاستونی، راسته و دم‌پا" },
-];
+  const handleEaseChange = (key: "bust" | "waist" | "hip", rawVal: string) => {
+    const parsed = parseFloat(toLatinDigits(rawVal));
+    const safeVal = Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+    onChange({
+      parametricConfig: {
+        ...data.parametricConfig,
+        easeOffsets: {
+          ...data.parametricConfig.easeOffsets,
+          [key]: safeVal,
+        },
+      },
+    });
+  };
 
-export const FIT_TYPES = [
-  { id: "TIGHT" as const, label: "اندامی (Tight)", desc: "آزادی حداقل (۰ تا ۲ سانتی‌متر)، قالب اندام" },
-  { id: "CLASSIC" as const, label: "استاندارد (Classic)", desc: "آزادی متوسط (۴ تا ۶ سانتی‌متر)، راحتی استاندارد" },
-  { id: "LOOSE" as const, label: "آزاد و اورسایز (Loose)", desc: "آزادی بالا (۸ تا ۱۲ سانتی‌متر)، کژوال" },
-];
+  const handleToggleSize = (size: string) => {
+    const exists = data.supportedSizes.includes(size);
+    const next = exists
+      ? data.supportedSizes.filter((s) => s !== size)
+      : [...data.supportedSizes, size].sort((a, b) => Number(a) - Number(b));
+    onChange({ supportedSizes: next });
+  };
 
-export const DIFFICULTIES = [
-  { id: "BEGINNER" as const, label: "مبتدی (آسان)", badge: "سطح ۱", color: "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40" },
-  { id: "INTERMEDIATE" as const, label: "متوسط (نیازمند تجربه خیاطی)", badge: "سطح ۲", color: "text-amber-600 bg-amber-50 dark:bg-amber-950/40" },
-  { id: "ADVANCED" as const, label: "پیشرفته (تخصصی و حرفه‌ای)", badge: "سطح ۳", color: "text-rose-600 bg-rose-50 dark:bg-rose-950/40" },
-];
+  const handleToggleFabric = (fabric: string) => {
+    const exists = data.recommendedFabrics.includes(fabric);
+    onChange({
+      recommendedFabrics: exists
+        ? data.recommendedFabrics.filter((f) => f !== fabric)
+        : [...data.recommendedFabrics, fabric],
+    });
+  };
 
-export function WizardStep2({ data, onChange }: WizardStep2Props) {
+  const handleAddCustomFabric = () => {
+    const clean = customFabricInput.trim();
+    if (!clean) return;
+    if (!data.recommendedFabrics.includes(clean)) {
+      onChange({ recommendedFabrics: [...data.recommendedFabrics, clean] });
+    }
+    setCustomFabricInput("");
+  };
+
+  const handleAddStep = () => {
+    onChange({
+      steps: [...data.steps, { title: "", description: "" }],
+    });
+  };
+
+  const handleUpdateStep = (index: number, field: "title" | "description", val: string) => {
+    onChange({
+      steps: data.steps.map((s, idx) => (idx === index ? { ...s, [field]: val } : s)),
+    });
+  };
+
+  const handleRemoveStep = (index: number) => {
+    onChange({
+      steps: data.steps.filter((_, idx) => idx !== index),
+    });
+  };
+
   return (
-    <div className="space-y-6 text-right" dir="rtl">
+    <div className="space-y-8 text-right" dir="rtl">
       <div>
-        <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-          مرحله ۲: متد الگوکشی، کادر پایه و سطح سختی
-        </h3>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          روش رسم فنی الگو و خصوصیات کالبدی آن را مشخص کنید تا در موتور CAD اعمال شود.
+        <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">
+          مرحله ۲: فایل الگو و چاپ
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+          فایل الگوی آماده خود را بارگذاری کنید یا تنظیمات پارامتریک استودیو را مشخص نمایید؛ سپس سایزها و فروش نسخه پرینت‌شده را فعال کنید.
         </p>
       </div>
 
-      {/* Drafting Method */}
-      <div className="space-y-2">
-        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
-          متد الگوکشی <span className="text-rose-500">*</span>
+      {/* Mode Switcher */}
+      <div className="space-y-3">
+        <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
+          نوع فایل و ارائه الگو
         </label>
-        <div className="grid grid-cols-1 gap-3">
-          {DRAFTING_METHODS.map((method) => {
-            const isSelected = data.draftingMethod === method.id;
-            return (
-              <button
-                key={method.id}
-                type="button"
-                onClick={() => onChange({ draftingMethod: method.id })}
-                className={`text-right p-4 rounded-xl border transition-all text-sm ${
-                  isSelected
-                    ? "border-teal-500 bg-teal-50/50 dark:bg-teal-950/30 text-teal-950 dark:text-teal-100 ring-2 ring-teal-500/20"
-                    : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="font-bold flex items-center gap-2">
-                    <span>{method.name}</span>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-normal">
-                      {method.badge}
-                    </span>
-                  </div>
-                  {isSelected && <span className="w-2.5 h-2.5 rounded-full bg-teal-500" />}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
-                  {method.desc}
-                </p>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Base Block */}
-      <div className="space-y-2">
-        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
-          کادر پایه الگو (Base Block) <span className="text-rose-500">*</span>
-        </label>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-          {BASE_BLOCKS.map((block) => {
-            const isSelected = data.baseBlock === block.id;
-            return (
-              <button
-                key={block.id}
-                type="button"
-                onClick={() => onChange({ baseBlock: block.id })}
-                className={`text-right p-3 rounded-xl border transition-all text-xs ${
-                  isSelected
-                    ? "border-teal-500 bg-teal-50/50 dark:bg-teal-950/30 text-teal-900 dark:text-teal-200 font-bold"
-                    : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300"
-                }`}
-              >
-                <div className="truncate">{block.label}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Fit Type */}
-      <div className="space-y-2">
-        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
-          نوع تن‌خور و میزان آزادی (Fit Ease)
-        </label>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-          {FIT_TYPES.map((fit) => {
-            const isSelected = data.fitType === fit.id;
-            return (
-              <button
-                key={fit.id}
-                type="button"
-                onClick={() => onChange({ fitType: fit.id })}
-                className={`text-right p-3.5 rounded-xl border transition-all text-xs ${
-                  isSelected
-                    ? "border-teal-500 bg-teal-50/50 dark:bg-teal-950/30 text-teal-900 dark:text-teal-200 font-bold"
-                    : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300"
-                }`}
-              >
-                <div className="text-sm font-bold">{fit.label}</div>
-                <div className="text-slate-500 dark:text-slate-400 mt-1">{fit.desc}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Difficulty */}
-      <div className="space-y-2">
-        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
-          سطح دشواری دوخت و الگو
-        </label>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-          {DIFFICULTIES.map((diff) => {
-            const isSelected = data.difficulty === diff.id;
-            return (
-              <button
-                key={diff.id}
-                type="button"
-                onClick={() => onChange({ difficulty: diff.id })}
-                className={`text-right p-3.5 rounded-xl border transition-all text-xs flex items-center justify-between ${
-                  isSelected
-                    ? "border-teal-500 bg-teal-50/50 dark:bg-teal-950/30 text-teal-900 dark:text-teal-200 font-bold"
-                    : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300"
-                }`}
-              >
-                <span>{diff.label}</span>
-                <span className={`px-2 py-0.5 rounded-md text-[10px] ${diff.color}`}>
-                  {diff.badge}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <button
+            type="button"
+            onClick={() => onChange({ attachmentType: "BLUEPRINT_PDF" })}
+            className={`text-right p-4 rounded-2xl border transition-all ${
+              !isParametric
+                ? "border-teal-500 bg-teal-50/70 dark:bg-teal-950/35 ring-2 ring-teal-500/20"
+                : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-black text-sm text-slate-900 dark:text-white">
+                <FileText className="w-4 h-4 text-teal-600" />
+                <span>آپلود فایل الگوی آماده (PDF / DXF)</span>
+              </div>
+              {!isParametric && (
+                <span className="w-5 h-5 rounded-full bg-teal-600 text-white flex items-center justify-center">
+                  <Check className="w-3 h-3" />
                 </span>
-              </button>
-            );
-          })}
+              )}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              اگر فایل الگو را با جمنی، کلو، مارولوس، ایلاستریتور یا خروجی PDF آماده دارید، اینجا آپلود کنید.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChange({ attachmentType: "PARAMETRIC_PRESET" })}
+            className={`text-right p-4 rounded-2xl border transition-all ${
+              isParametric
+                ? "border-teal-500 bg-teal-50/70 dark:bg-teal-950/35 ring-2 ring-teal-500/20"
+                : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-black text-sm text-slate-900 dark:text-white">
+                <Sliders className="w-4 h-4 text-teal-600" />
+                <span>الگوی پارامتریک هوشمند استودیو</span>
+              </div>
+              {isParametric && (
+                <span className="w-5 h-5 rounded-full bg-teal-600 text-white flex items-center justify-center">
+                  <Check className="w-3 h-3" />
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              دوز بر اساس کادر پایه و آزادی‌های شما، فایل ۱:۱ را متناسب با اندام دقیق هر خریدار تولید می‌کند.
+            </p>
+          </button>
+        </div>
+      </div>
+
+      {/* Mode Content */}
+      {!isParametric ? (
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/30 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                بارگذاری فایل‌های الگو
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                حداقل یکی از فایل‌های PDF خانگی (A4) یا پلاتر (A0) را آپلود کنید.
+              </p>
+            </div>
+          </div>
+
+          <FileUploadDropzone
+            kind="pattern"
+            folder="pattern-files"
+            accept=".pdf,application/pdf"
+            allowedExtensions={[".pdf"]}
+            maxSizeMb={50}
+            title="فایل PDF خانگی (صفحه‌بندی A4)"
+            subtitle="برای چاپ با پرینتر خانگی در قطعات A4 — فایل PDF تا ۵۰ مگابایت"
+            currentUrl={data.a4PdfUrl}
+            onUploaded={({ url }) => onChange({ a4PdfUrl: url })}
+            onClear={() => onChange({ a4PdfUrl: null })}
+          />
+
+          <FileUploadDropzone
+            kind="pattern"
+            folder="pattern-files"
+            accept=".pdf,application/pdf"
+            allowedExtensions={[".pdf"]}
+            maxSizeMb={50}
+            title="فایل PDF پلاتر (رول عریض A0)"
+            subtitle="فایل یکپارچه جهت چاپ پلاتر و ارسال پستی برای خریداران — تا ۵۰ مگابایت"
+            currentUrl={data.a0PdfUrl}
+            onUploaded={({ url }) => onChange({ a0PdfUrl: url })}
+            onClear={() => onChange({ a0PdfUrl: null })}
+          />
+
+          <FileUploadDropzone
+            kind="pattern"
+            folder="pattern-files"
+            accept=".dxf,.DXF"
+            allowedExtensions={[".dxf"]}
+            maxSizeMb={50}
+            compact
+            title="فایل صنعتی برش و کاد (DXF)"
+            optionalLabel="اختیاری"
+            subtitle="مناسب تولیدی‌ها و نرم‌افزارهای تخصصی مثل Gemini و Optitex"
+            currentUrl={data.dxfFileUrl}
+            onUploaded={({ url }) => onChange({ dxfFileUrl: url })}
+            onClear={() => onChange({ dxfFileUrl: null })}
+          />
+
+          {errors?.patternFile && (
+            <p className="text-xs text-rose-600 dark:text-rose-400 font-bold">
+              {errors.patternFile}
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="p-5 rounded-2xl border border-teal-200/70 dark:border-teal-900/50 bg-teal-50/40 dark:bg-teal-950/15 space-y-5">
+          {/* Base Block Selector */}
+          <div className="space-y-2.5">
+            <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
+              کادر پایه الگو در استودیو
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {BASE_BLOCK_OPTIONS.map((block) => {
+                const isSelected = data.baseBlock === block.id;
+                return (
+                  <button
+                    key={block.id}
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        baseBlock: block.id,
+                        parametricConfig: {
+                          ...data.parametricConfig,
+                          baseBlock: block.id,
+                        },
+                      })
+                    }
+                    className={`p-3 rounded-xl border text-right transition-all ${
+                      isSelected
+                        ? "border-teal-500 bg-white dark:bg-slate-900 ring-2 ring-teal-500/20 text-teal-900 dark:text-teal-100"
+                        : "border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 text-slate-700 dark:text-slate-300"
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{block.label}</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                      {block.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Friendly Ease Offsets */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <label className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                میزان آزادی اضافه (لقی / آزادی دوخت به سانتی‌متر)
+              </label>
+              <span className="text-xs text-teal-700 dark:text-teal-300 font-medium">
+                روی دور کامل اندام اعمال می‌شود
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  آزادی دور سینه
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={data.parametricConfig.easeOffsets.bust}
+                    onChange={(e) => handleEaseChange("bust", e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold text-left"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400">سانتی‌متر</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  آزادی دور کمر
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={data.parametricConfig.easeOffsets.waist}
+                    onChange={(e) => handleEaseChange("waist", e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold text-left"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400">سانتی‌متر</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  آزادی دور باسن
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={data.parametricConfig.easeOffsets.hip}
+                    onChange={(e) => handleEaseChange("hip", e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold text-left"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-slate-400">سانتی‌متر</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Seam Allowance + Supported Sizes */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Supported Sizes Toggle Pills */}
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/30 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <Ruler className="w-4 h-4 text-teal-600" />
+              <span>سایزبندی پشتیبانی‌شده <span className="text-rose-500">*</span></span>
+            </label>
+            <button
+              type="button"
+              onClick={() => onChange({ supportedSizes: [...SUPPORTED_SIZE_OPTIONS] })}
+              className="text-xs font-bold text-teal-600 hover:underline"
+            >
+              انتخاب همه سایزها
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {SUPPORTED_SIZE_OPTIONS.map((size) => {
+              const isSelected = data.supportedSizes.includes(size);
+              return (
+                <button
+                  key={size}
+                  type="button"
+                  onClick={() => handleToggleSize(size)}
+                  className={`min-w-[48px] px-3 py-2 rounded-xl text-xs font-extrabold border transition-all ${
+                    isSelected
+                      ? "border-teal-600 bg-teal-600 text-white shadow-sm"
+                      : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-teal-400"
+                  }`}
+                >
+                  {toPersianDigits(size)}
+                </button>
+              );
+            })}
+          </div>
+          {errors?.supportedSizes && (
+            <p className="text-xs text-rose-600 font-bold">{errors.supportedSizes}</p>
+          )}
+        </div>
+
+        {/* Seam Allowance Toggle */}
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/30 flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <Scissors className="w-4 h-4 text-teal-600" />
+              <span>زاپاس دوخت (حق درز) روی الگو لحاظ شده است؟</span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              به خریدار اطلاع می‌دهد آیا هنگام برش روی پارچه نیاز به اضافه کردن ۱ تا ۱.۵ سانتی‌متر حق دوخت دارد یا خیر.
+            </p>
+          </div>
+
+          <label className="relative inline-flex items-center cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={data.hasSeamAllowance}
+              onChange={(e) => onChange({ hasSeamAllowance: e.target.checked })}
+              className="sr-only peer"
+            />
+            <div className="w-12 h-6 bg-slate-300 dark:bg-slate-700 rounded-full peer peer-checked:bg-teal-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-6" />
+          </label>
+        </div>
+      </div>
+
+      {/* Print-on-Demand Card */}
+      <div className="p-5 sm:p-6 rounded-3xl border-2 border-indigo-200 dark:border-indigo-900/60 bg-gradient-to-br from-indigo-50/70 via-white to-teal-50/40 dark:from-indigo-950/25 dark:via-slate-900 dark:to-teal-950/15 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Printer className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                فروش نسخه پرینت‌شده کاغذی (چاپ پلاتر و ارسال توسط دوز بدون هزینه از سمت شما)
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                بسیاری از خیاطان ترجیح می‌دهند الگوی آماده‌ی چاپ‌شده روی کاغذ پلاتر A0 را درب منزل تحویل بگیرند. دوز چاپ و ارسال پستی را انجام می‌دهد و شما ۱۵٪ حق‌التالیف چاپ هم دریافت می‌کنید!
+              </p>
+            </div>
+          </div>
+
+          <label className="relative inline-flex items-center cursor-pointer shrink-0 self-end sm:self-center">
+            <input
+              type="checkbox"
+              checked={data.printEnabled}
+              onChange={(e) => onChange({ printEnabled: e.target.checked })}
+              className="sr-only peer"
+            />
+            <div className="w-14 h-7 bg-slate-300 dark:bg-slate-700 rounded-full peer peer-checked:bg-indigo-600 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-white after:rounded-full after:h-[22px] after:w-[22px] after:transition-all peer-checked:after:translate-x-7" />
+          </label>
+        </div>
+
+        {data.printEnabled && (
+          <div className="pt-4 border-t border-indigo-100 dark:border-indigo-900/40 grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                تعرفه چاپ پلاتر کاغذی (تومان)
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
+                  value={data.printAddonPrice}
+                  onChange={(e) => {
+                    const digits = toLatinDigits(e.target.value).replace(/[^\d]/g, "");
+                    onChange({
+                      printAddonPrice: Math.max(0, Number(digits) || 0),
+                    });
+                  }}
+                  className="w-full px-4 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-sm font-bold text-left"
+                />
+                <span className="absolute right-3.5 top-2.5 text-xs text-slate-400">تومان</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {[110000, 140000, 165000, 190000].map((presetPrice) => (
+                  <button
+                    key={presetPrice}
+                    type="button"
+                    onClick={() => onChange({ printAddonPrice: presetPrice })}
+                    className={`text-[11px] px-2.5 py-1 rounded-lg border transition-colors ${
+                      data.printAddonPrice === presetPrice
+                        ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 font-bold"
+                        : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900"
+                    }`}
+                  >
+                    {formatToman(presetPrice)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-indigo-100 dark:border-indigo-900/50 text-xs space-y-1">
+              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                <span>سهم حق‌التالیف چاپ شما (۱۵٪):</span>
+                <span className="font-black text-indigo-700 dark:text-indigo-300">
+                  +{formatToman(Math.floor(data.printAddonPrice * 0.15))}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                بدون کسر هیچ هزینه چاپ، کاغذ یا پست از موجودی شما.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Optional Recommended Fabrics & Pattern Steps */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Recommended Fabrics */}
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 space-y-3">
+          <div className="flex items-center justify-between">
+            <label className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-teal-600" />
+              <span>پارچه‌های پیشنهادی و متراژ</span>
+            </label>
+            <span className="text-[11px] text-slate-400">اختیاری</span>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {RECOMMENDED_FABRIC_SUGGESTIONS.map((fabric) => {
+              const active = data.recommendedFabrics.includes(fabric);
+              return (
+                <button
+                  key={fabric}
+                  type="button"
+                  onClick={() => handleToggleFabric(fabric)}
+                  className={`text-xs px-2.5 py-1 rounded-lg border transition-all ${
+                    active
+                      ? "border-teal-500 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200 font-bold"
+                      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400"
+                  }`}
+                >
+                  {fabric}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={customFabricInput}
+              onChange={(e) => setCustomFabricInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddCustomFabric();
+                }
+              }}
+              placeholder="افزودن نام پارچه دیگر (مثلاً بوکلته)"
+              className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+            />
+            <button
+              type="button"
+              onClick={handleAddCustomFabric}
+              className="px-3 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold"
+            >
+              افزودن
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                متراژ تقریبی عرض ۱۵۰ (متر)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0.5"
+                value={data.bolt150cmLengthMeters}
+                onChange={(e) =>
+                  onChange({ bolt150cmLengthMeters: Math.max(0.5, parseFloat(e.target.value) || 2) })
+                }
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-left"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                متراژ تقریبی عرض ۱۱۰ (متر)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0.5"
+                value={data.bolt110cmLengthMeters}
+                onChange={(e) =>
+                  onChange({ bolt110cmLengthMeters: Math.max(0.5, parseFloat(e.target.value) || 3) })
+                }
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-left"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Optional Sewing / Drafting Steps Repeater */}
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <label className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                مراحل راهنمای برش و دوخت
+              </label>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">اختیاری — راهنمای گام‌به‌گام برای خریدار</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleAddStep}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 text-xs font-bold hover:bg-teal-100"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>افزودن مرحله</span>
+            </button>
+          </div>
+
+          {data.steps.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+              در صورت تمایل می‌توانید مراحل کلیدی دوخت (مثل دوخت یقه، آسترکشی یا جاگذاری زیپ) را اضافه کنید.
+            </p>
+          ) : (
+            <div className="space-y-2.5 max-h-64 overflow-y-auto pl-1">
+              {data.steps.map((step, idx) => (
+                <div
+                  key={idx}
+                  className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-teal-600">
+                      مرحله {toPersianDigits(idx + 1)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveStep(idx)}
+                      className="text-rose-500 hover:text-rose-600 p-1"
+                      title="حذف مرحله"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={step.title}
+                    onChange={(e) => handleUpdateStep(idx, "title", e.target.value)}
+                    placeholder="عنوان کوتاه مرحله (مثال: چسباندن لایی و دوخت یقه)"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs font-bold"
+                  />
+                  <textarea
+                    rows={2}
+                    value={step.description}
+                    onChange={(e) => handleUpdateStep(idx, "description", e.target.value)}
+                    placeholder="توضیح کوتاه اجرایی..."
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs resize-none"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
