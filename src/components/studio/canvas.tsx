@@ -1,198 +1,158 @@
 'use client';
 
-import React, { useRef, useState, useCallback, useMemo } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, Square, Tag, Layers, Bookmark } from 'lucide-react';
+import React, { useRef, useState, useCallback, useMemo, useEffect } from 'react';
+import {
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Square,
+  Tag,
+  Layers,
+  Bookmark,
+  Grid3X3,
+  Info,
+  X,
+} from 'lucide-react';
+import { calculateA4Tiling, computePatternBounds, sampleSvgPath } from '@/lib/drafting';
+import { PatternGeometry } from '@/types/drafting';
 import { toPersianDigits } from '@/lib/format';
-
-export interface ConstructionLineItem {
-  from: { x: number; y: number };
-  to: { x: number; y: number };
-  label?: string;
-  type?: 'frame' | 'guide' | 'axis' | string;
-  stepIndex?: number;
-}
+import { resolvePointLabel, StudioMode } from './constants';
 
 export interface StudioCanvasProps {
-  draftResult: {
-    blockType?: string;
-    boundingBox: { minX: number; minY: number; width: number; height: number };
-    points: Record<string, { x: number; y: number; label?: string }>;
-    curves?: Record<string, { p0: any; c1: any; c2: any; p3: any }>;
-    constructionLines?: ConstructionLineItem[];
-    contours?: string[];
-    grainlines?: Array<{ from: { x: number; y: number }; to: { x: number; y: number } }>;
-    notches?: Array<{ x: number; y: number }>;
-    darts?: Array<Array<{ x: number; y: number }>>;
-    steps?: Array<{
-      stepIndex: number;
-      titleFa: string;
-      instructionFa: string;
-      calculatedValues?: Record<string, string | number>;
-      elements?: string[];
-    }>;
-    [key: string]: any;
-  };
+  draftResult: PatternGeometry;
+  studioMode: StudioMode;
   currentStepIndex: number;
   showAll: boolean;
   activeElements?: string[];
+  showA4Tiling: boolean;
+  onToggleA4Tiling: () => void;
+  seamAllowanceCm: number;
 }
 
-const POINT_LABELS_FA: Record<string, string> = {
-  // Bodice / Torso / General
-  cbWaist: 'کمر پشت (CB)',
-  cbHip: 'باسن پشت (CB)',
-  cbHem: 'پایین پشت (CB)',
-  cbNeck: 'طوق گردن پشت',
-  nape: 'مهره هفتم گردن',
-  backNeck: 'گوشه گردن پشت',
-  backShoulderTip: 'سرشانه پشت',
-  shoulderApexBack: 'سرشانه پشت',
-  shoulderApexFront: 'سرشانه جلو',
-  frontShoulderTip: 'سرشانه جلو',
-  frontNeckPit: 'گودی گردن جلو (CF)',
-  frontNeck: 'گوشه گردن جلو',
-  armpitBack: 'کف حلقه پشت',
-  armpitFront: 'کف حلقه جلو',
-  sideSeamUnderarm: 'کف حلقه پهلو',
-  bustPoint: 'نوک سینه (BP)',
-  bustApex: 'مرکز سینه (BP)',
-  backDartApex: 'راس ساسون پشت',
-  frontDartApex: 'راس ساسون جلو',
-  cfWaist: 'کمر جلو (CF)',
-  cfHip: 'باسن جلو (CF)',
-  cfHem: 'پایین جلو (CF)',
-  cfNeck: 'طوق گردن جلو',
-  neckSide: 'گوشه گردن',
-  sideWaistBack: 'پهلو کمر پشت',
-  sideWaistFront: 'پهلو کمر جلو',
-  sideHip: 'پهلو باسن',
-  sideHem: 'پهلو پایین',
+type InspectedItem =
+  | {
+      kind: 'POINT';
+      id: string;
+      label: string;
+      xMm: number;
+      yMm: number;
+      stepTitle?: string;
+      values?: Record<string, string | number>;
+    }
+  | {
+      kind: 'LINE';
+      idx: number;
+      label: string;
+      lengthCm: number;
+      typeLabel: string;
+      stepTitle?: string;
+    }
+  | {
+      kind: 'NOTCH';
+      idx: number;
+      label: string;
+      xMm: number;
+      yMm: number;
+    };
 
-  // Skirt
-  backDart: 'ساسون پشت',
-  frontDart: 'ساسون جلو',
+interface LabelRect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
 
-  // Sleeve
-  crownApex: 'تاج آستین',
-  uBack: 'زیر حلقه پشت',
-  uFront: 'زیر حلقه جلو',
-  elbowBack: 'آرنج پشت',
-  elbowFront: 'آرنج جلو',
-  elbowCenter: 'مرکز آرنج',
-  wristBack: 'مچ پشت',
-  wristFront: 'مچ جلو',
-  centerWrist: 'مرکز مچ',
-  bicepCenter: 'مرکز بازو',
-  slitPoint: 'چاک آستین',
-  slitBottom: 'چاک مچ',
-  slitTop: 'انتهای چاک',
-  point8: 'نقطه ۸ کمکی',
-  point9: 'نقطه ۹ کمکی',
-  point10: 'نقطه ۱۰ کمکی',
-  point11: 'نقطه ۱۱ کمکی',
-  point12: 'نقطه ۱۲ کمکی',
-  point13: 'نقطه ۱۳ کمکی',
-  pt8: 'نقطه ۸ کمکی',
-  pt9: 'نقطه ۹ کمکی',
-  pt10: 'نقطه ۱۰ کمکی',
-  pt11: 'نقطه ۱۱ کمکی',
-  pt12: 'نقطه ۱۲ کمکی',
-  pt13: 'نقطه ۱۳ کمکی',
-  point19: 'نقطه کنترل گودی پشت',
-  point20: 'نقطه کنترل برآمدگی پشت',
-  point22: 'نقطه کنترل تاج جلو',
-  point23: 'نقطه کنترل گودی جلو',
-  frameTopLeft: 'گوشه کادر بالا چپ',
-  frameTopRight: 'گوشه کادر بالا راست',
-  frameBottomLeft: 'گوشه کادر پایین چپ',
-  frameBottomRight: 'گوشه کادر پایین راست',
-
-  // Trouser
-  crotchBack: 'فاق پشت',
-  crotchFront: 'فاق جلو',
-  kneeBack: 'زانو پشت',
-  kneeFront: 'زانو جلو',
-  hemBack: 'دمپا پشت',
-  hemFront: 'دمپا جلو',
-  creaseWaist: 'خط اتو کمر',
-  creaseHem: 'خط اتو دمپا',
-  frontCreaseWaist: 'خط اتو کمر پیش',
-  frontCreaseHem: 'خط اتو دمپا پیش',
-  frontCrotchTip: 'نقاب فاق پیش',
-  frontKneeLeft: 'زانو داخل پیش',
-  frontKneeRight: 'زانو پهلو پیش',
-  frontHemLeft: 'دمپا داخل پیش',
-  frontHemRight: 'دمپا پهلو پیش',
-  backCreaseWaist: 'خط اتو کمر پشت',
-  backCreaseHem: 'خط اتو دمپا پشت',
-  backCrotchTip: 'نقاب فاق پشت',
-  backKneeLeft: 'زانو داخل پشت',
-  backKneeRight: 'زانو پهلو پشت',
-  backHemLeft: 'دمپا داخل پشت',
-  backHemRight: 'دمپا پهلو پشت',
-  backWaistTip: 'بلندی فاق پشت',
-};
-
-function resolvePointLabel(id: string, explicitLabel?: string): string {
-  if (explicitLabel && explicitLabel.trim()) {
-    return explicitLabel;
-  }
-  return POINT_LABELS_FA[id] || id;
+function rectsOverlap(a: LabelRect, b: LabelRect, margin = 2): boolean {
+  return !(
+    a.x2 + margin < b.x1 ||
+    a.x1 - margin > b.x2 ||
+    a.y2 + margin < b.y1 ||
+    a.y1 - margin > b.y2
+  );
 }
 
 export function StudioCanvas({
   draftResult,
+  studioMode,
   currentStepIndex,
   showAll,
   activeElements = [],
+  showA4Tiling,
+  onToggleA4Tiling,
+  seamAllowanceCm,
 }: StudioCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [containerSize, setContainerSize] = useState({ width: 820, height: 600 });
   const [zoom, setZoom] = useState(1.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
 
-  // Floating controls toggles
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+    moved: boolean;
+  } | null>(null);
+
+  // Educational & layer toggles
   const [showInitialFrame, setShowInitialFrame] = useState(true);
   const [showRefLines, setShowRefLines] = useState(true);
   const [showPanelBadges, setShowPanelBadges] = useState(true);
   const [showPointLabels, setShowPointLabels] = useState(true);
 
-  const clampZoom = useCallback((k: number) => {
-    if (isNaN(k) || k === null) return 1.0;
-    return Math.min(5.0, Math.max(0.2, Number(k)));
+  // Interactive corner inspector state
+  const [hoveredItem, setHoveredItem] = useState<InspectedItem | null>(null);
+  const [pinnedItem, setPinnedItem] = useState<InspectedItem | null>(null);
+
+  const isCutReady = studioMode === 'CUT_READY';
+  const activeInspected = pinnedItem ?? hoveredItem;
+
+  // Measure canvas container for accurate 1:1 pan tracking and dynamic typography scaling
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+        if (width > 100 && height > 100) {
+          setContainerSize({ width, height });
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
-  const handleWheel = useCallback(
-    (e: React.WheelEvent) => {
+  const clampZoom = useCallback((k: number) => {
+    if (!Number.isFinite(k)) return 1.0;
+    return Math.min(5.0, Math.max(0.25, Number(k)));
+  }, []);
+
+  // Attach non-passive wheel listener so scrolling zooms smoothly without scrolling page
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const zoomDelta = -e.deltaY * 0.0015;
       setZoom((prev) => clampZoom(prev + zoomDelta));
-    },
-    [clampZoom]
-  );
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [clampZoom]);
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button === 0 || e.button === 1) {
-      setIsDragging(true);
-      setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
-    }
-  };
-
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!isDragging) return;
-    setPan({
-      x: e.clientX - dragStart.x,
-      y: e.clientY - dragStart.y,
-    });
-  };
-
-  const handleMouseUp = () => setIsDragging(false);
-
-  const resetView = () => {
+  const resetView = useCallback(() => {
     setZoom(1.0);
     setPan({ x: 0, y: 0 });
-  };
+  }, []);
+
+  // Reset inspector selection when block or mode changes
+  useEffect(() => {
+    setPinnedItem(null);
+    setHoveredItem(null);
+  }, [draftResult?.blockType, studioMode]);
 
   const points = draftResult?.points || {};
   const steps = draftResult?.steps || [];
@@ -202,150 +162,182 @@ export function StudioCanvas({
   // Detect pattern block type
   const detectedBlockType = useMemo(() => {
     if (draftResult?.blockType) {
-      return draftResult.blockType.toUpperCase();
+      return String(draftResult.blockType).toUpperCase();
     }
     if (points.crownApex || points.wristBack || points.elbowBack) return 'SLEEVE';
     if (points.crotchFront || points.frontCrotchTip || points.frontCreaseWaist) return 'TROUSER';
-    if (points.nape || points.bustApex || points.shoulderApexBack || points.sideSeamUnderarm) return 'BODICE';
+    if (points.nape || points.bustApex || points.sideSeamUnderarm) return 'BODICE';
     return 'SKIRT';
-  }, [draftResult, points]);
+  }, [draftResult?.blockType, points]);
 
-  // Robust calculation of effective bounding box covering all points, lines, and hip extension
+  // Exact pattern bounds matching exportA4TiledPdf and Sidebar
   const effectiveBB = useMemo(() => {
-    let minX = draftResult?.boundingBox?.minX ?? 0;
-    let minY = draftResult?.boundingBox?.minY ?? 0;
-    let maxX = minX + (draftResult?.boundingBox?.width ?? 600);
-    let maxY = minY + (draftResult?.boundingBox?.height ?? 800);
-
-    // Encompass all drafting points
-    if (points) {
-      Object.values(points).forEach((pt) => {
-        if (pt && typeof pt.x === 'number' && !isNaN(pt.x)) {
-          minX = Math.min(minX, pt.x);
-          maxX = Math.max(maxX, pt.x);
-        }
-        if (pt && typeof pt.y === 'number' && !isNaN(pt.y)) {
-          minY = Math.min(minY, pt.y);
-          maxY = Math.max(maxY, pt.y);
-        }
-      });
-    }
-
-    // Encompass construction lines
-    if (constructionLines.length > 0) {
-      constructionLines.forEach((line) => {
-        if (line?.from && line?.to) {
-          minX = Math.min(minX, line.from.x, line.to.x);
-          maxX = Math.max(maxX, line.from.x, line.to.x);
-          minY = Math.min(minY, line.from.y, line.to.y);
-          maxY = Math.max(maxY, line.from.y, line.to.y);
-        }
-      });
-    }
-
-    // Encompass grainlines
-    if (draftResult?.grainlines) {
-      draftResult.grainlines.forEach((gl) => {
-        if (gl?.from && gl?.to) {
-          minX = Math.min(minX, gl.from.x, gl.to.x);
-          maxX = Math.max(maxX, gl.from.x, gl.to.x);
-          minY = Math.min(minY, gl.from.y, gl.to.y);
-          maxY = Math.max(maxY, gl.from.y, gl.to.y);
-        }
-      });
-    }
-
-    const width = Math.max(100, maxX - minX);
-    const height = Math.max(100, maxY - minY);
-
-    return { minX, minY, maxX, maxY, width, height };
-  }, [draftResult, points, constructionLines]);
-
-  // SVG Viewport calculations with generous margin so reference line badges are never clipped
-  const padX = 85;
-  const padY = 55;
-  const vbW = (effectiveBB.width + padX * 2) / zoom;
-  const vbH = (effectiveBB.height + padY * 2) / zoom;
-  const vbX = effectiveBB.minX - padX - pan.x;
-  const vbY = effectiveBB.minY - padY - pan.y;
-
-  // Progressive Step Element Calculation
-  const { visibleElementSet, currentStepElementSet, isStepActive, isFinalStep } = useMemo(() => {
-    if (showAll || !steps.length) {
-      return {
-        visibleElementSet: new Set<string>(),
-        currentStepElementSet: new Set<string>(),
-        isStepActive: false,
-        isFinalStep: true,
-      };
-    }
-
-    const vis = new Set<string>();
-    const cur = new Set<string>();
-
-    for (let i = 0; i <= currentStepIndex && i < steps.length; i++) {
-      const s = steps[i];
-      if (s?.elements) {
-        s.elements.forEach((el) => {
-          vis.add(el);
-          if (i === currentStepIndex) {
-            cur.add(el);
-          }
-        });
-      }
-    }
-
-    activeElements.forEach((el) => cur.add(el));
-
+    const bounds = computePatternBounds(draftResult);
     return {
-      visibleElementSet: vis,
-      currentStepElementSet: cur,
-      isStepActive: true,
-      isFinalStep: currentStepIndex >= steps.length - 1,
+      minX: bounds.minX,
+      minY: bounds.minY,
+      maxX: bounds.maxX,
+      maxY: bounds.maxY,
+      width: Math.max(100, bounds.width),
+      height: Math.max(100, bounds.height),
     };
-  }, [steps, currentStepIndex, showAll, activeElements]);
+  }, [draftResult]);
 
-  // CB and CF detection and geometry
+  // A4 Tiling Layout for overlay preview
+  const a4Tiling = useMemo(
+    () => calculateA4Tiling(effectiveBB.width, effectiveBB.height),
+    [effectiveBB.width, effectiveBB.height]
+  );
+
+  // Center-anchored SVG viewBox calculations
+  const padX = 75;
+  const padY = 80;
+  const fullW = effectiveBB.width + padX * 2;
+  const fullH = effectiveBB.height + padY * 2;
+  const centerX = effectiveBB.minX + effectiveBB.width / 2;
+  const centerY = effectiveBB.minY + effectiveBB.height / 2;
+  const vbW = fullW / zoom;
+  const vbH = fullH / zoom;
+  const vbX = centerX - vbW / 2 - pan.x;
+  const vbY = centerY - vbH / 2 - pan.y;
+
+  // Dynamic inverse-zoom typography & stroke scale (readable at every block size and zoom level)
+  const baseMmPerPx = Math.max(
+    fullW / Math.max(320, containerSize.width),
+    fullH / Math.max(320, containerSize.height)
+  );
+  const invZoomMultiplier = Math.max(0.35, Math.min(1.6, 1 / Math.sqrt(zoom)));
+  const uiScale = baseMmPerPx * invZoomMultiplier;
+  const strokeUnit = Math.max(0.55, Math.min(2.4, uiScale));
+  const labelFontSize = Math.max(2.6, Math.min(24, 10.5 * uiScale));
+
+  // Pointer/Touch friendly pan handlers
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: pan.x,
+      startPanY: pan.y,
+      moved: false,
+    };
+    setIsDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if synthetic event
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dxPx = e.clientX - drag.startX;
+    const dyPx = e.clientY - drag.startY;
+    if (Math.abs(dxPx) > 3 || Math.abs(dyPx) > 3) {
+      drag.moved = true;
+    }
+    const svgFitScale = Math.min(containerSize.width / vbW, containerSize.height / vbH);
+    const dxMm = dxPx / Math.max(0.1, svgFitScale);
+    const dyMm = dyPx / Math.max(0.1, svgFitScale);
+    setPan({
+      x: drag.startPanX + dxMm,
+      y: drag.startPanY + dyMm,
+    });
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const targetEl = e.target as Element | null;
+    if (!drag.moved && !(targetEl && targetEl.closest('.cursor-pointer'))) {
+      setPinnedItem(null);
+    }
+    dragRef.current = null;
+    setIsDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  // Progressive Step Element Calculation (Educational Mode)
+  const { visibleElementSet, currentStepElementSet, pointStepMap, isStepActive, isFinalStep } =
+    useMemo(() => {
+      const pStepMap = new Map<string, (typeof steps)[number]>();
+      steps.forEach((s) => {
+        s?.elements?.forEach((el) => {
+          if (!pStepMap.has(el)) pStepMap.set(el, s);
+        });
+      });
+
+      if (showAll || !steps.length || isCutReady) {
+        return {
+          visibleElementSet: new Set<string>(),
+          currentStepElementSet: new Set<string>(),
+          pointStepMap: pStepMap,
+          isStepActive: false,
+          isFinalStep: true,
+        };
+      }
+
+      const vis = new Set<string>();
+      const cur = new Set<string>();
+
+      for (let i = 0; i <= currentStepIndex && i < steps.length; i++) {
+        const s = steps[i];
+        if (s?.elements) {
+          s.elements.forEach((el) => {
+            vis.add(el);
+            if (i === currentStepIndex) {
+              cur.add(el);
+            }
+          });
+        }
+      }
+
+      activeElements.forEach((el) => cur.add(el));
+
+      return {
+        visibleElementSet: vis,
+        currentStepElementSet: cur,
+        pointStepMap: pStepMap,
+        isStepActive: true,
+        isFinalStep: currentStepIndex >= steps.length - 1,
+      };
+    }, [steps, currentStepIndex, showAll, activeElements, isCutReady]);
+
+  // CB / CF guide geometry (Educational Mode only)
   const cbCfInfo = useMemo(() => {
     const isCbCfApplicable = detectedBlockType === 'BODICE' || detectedBlockType === 'SKIRT';
-
-    // Locate CB line in construction lines
     const cbLine = constructionLines.find(
       (l) => l.label && (l.label.includes('CB') || l.label.includes('مرکزی پشت') || l.label.includes('وسط پشت'))
     );
-
-    // Locate CF line in construction lines
     const cfLine = constructionLines.find(
       (l) => l.label && (l.label.includes('CF') || l.label.includes('مرکزی جلو') || l.label.includes('وسط جلو'))
     );
 
-    let cbX = 0;
-    let cbYTop = 0;
-    let cbYBottom = effectiveBB.maxY;
+    const cbX = cbLine ? cbLine.from.x : points.cbWaist?.x ?? points.cbHip?.x ?? points.nape?.x ?? effectiveBB.minX;
+    const cbYTop = cbLine
+      ? Math.min(cbLine.from.y, cbLine.to.y)
+      : points.nape?.y ?? points.cbWaist?.y ?? effectiveBB.minY;
+    const cbYBottom = cbLine
+      ? Math.max(cbLine.from.y, cbLine.to.y)
+      : points.cbHem?.y ?? points.cbHip?.y ?? effectiveBB.maxY;
 
-    if (cbLine) {
-      cbX = cbLine.from.x;
-      cbYTop = Math.min(cbLine.from.y, cbLine.to.y);
-      cbYBottom = Math.max(cbLine.from.y, cbLine.to.y);
-    } else {
-      cbX = points.cbWaist?.x ?? points.cbHip?.x ?? points.nape?.x ?? effectiveBB.minX;
-      cbYTop = points.nape?.y ?? points.cbNeck?.y ?? effectiveBB.minY;
-      cbYBottom = points.cbHem?.y ?? points.cbHip?.y ?? points.cbWaist?.y ?? effectiveBB.maxY;
-    }
-
-    let cfX = effectiveBB.maxX;
-    let cfYTop = 0;
-    let cfYBottom = effectiveBB.maxY;
-
-    if (cfLine) {
-      cfX = cfLine.from.x;
-      cfYTop = Math.min(cfLine.from.y, cfLine.to.y);
-      cfYBottom = Math.max(cfLine.from.y, cfLine.to.y);
-    } else {
-      cfX = points.cfWaist?.x ?? points.cfHip?.x ?? points.frontNeckPit?.x ?? effectiveBB.maxX;
-      cfYTop = points.frontNeckPit?.y ?? points.cfNeck?.y ?? points.cfWaist?.y ?? effectiveBB.minY;
-      cfYBottom = points.cfHem?.y ?? points.cfHip?.y ?? points.cfWaist?.y ?? effectiveBB.maxY;
-    }
+    const cfX = cfLine
+      ? cfLine.from.x
+      : points.cfWaist?.x ?? points.cfHip?.x ?? points.frontNeckPit?.x ?? effectiveBB.maxX;
+    const cfYTop = cfLine
+      ? Math.min(cfLine.from.y, cfLine.to.y)
+      : points.frontNeckPit?.y ?? points.cfWaist?.y ?? effectiveBB.minY;
+    const cfYBottom = cfLine
+      ? Math.max(cfLine.from.y, cfLine.to.y)
+      : points.cfHem?.y ?? points.cfHip?.y ?? effectiveBB.maxY;
 
     return {
       active: isCbCfApplicable,
@@ -354,96 +346,60 @@ export function StudioCanvas({
     };
   }, [detectedBlockType, constructionLines, points, effectiveBB]);
 
-  // Horizontal Reference Levels: Armhole, Waist, Hip (and Crotch/Knee/Hem for Trouser)
+  // Horizontal Reference Levels (Educational Mode only)
   const horizontalLevels = useMemo(() => {
-    const levels: Array<{
-      id: string;
-      y: number;
-      label: string;
-      color: string;
-      bgColor: string;
-    }> = [];
+    const levels: Array<{ id: string; y: number; label: string; color: string; bgColor: string }> = [];
 
-    // 1. Armhole Level (خط کف حلقه آستین)
-    const armholeLine = constructionLines.find(
-      (l) => l.label && (l.label.includes('کف حلقه') || l.label.includes('حلقه آستین'))
-    );
-    let armholeY: number | null = null;
-    if (armholeLine) {
-      armholeY = (armholeLine.from.y + armholeLine.to.y) / 2;
-    } else if (points.armpitBack?.y !== undefined) {
-      armholeY = points.armpitBack.y;
-    } else if (points.armpitFront?.y !== undefined) {
-      armholeY = points.armpitFront.y;
-    } else if (points.sideSeamUnderarm?.y !== undefined) {
-      armholeY = points.sideSeamUnderarm.y;
-    } else if (draftResult.Da) {
-      armholeY = Number(draftResult.Da) * 10;
+    if (detectedBlockType === 'BODICE') {
+      const armholeLine = constructionLines.find(
+        (l) => l.label && (l.label.includes('کف حلقه') || l.label.includes('حلقه آستین'))
+      );
+      const armholeY = armholeLine
+        ? (armholeLine.from.y + armholeLine.to.y) / 2
+        : points.sideSeamUnderarm?.y ?? (draftResult.Da ? Number(draftResult.Da) * 10 : null);
+      if (armholeY !== null) {
+        levels.push({
+          id: 'level-armhole',
+          y: armholeY,
+          label: 'کف حلقه',
+          color: '#4F46E5',
+          bgColor: 'rgba(238, 242, 255, 0.96)',
+        });
+      }
     }
 
-    if (armholeY !== null && detectedBlockType === 'BODICE') {
-      levels.push({
-        id: 'level-armhole',
-        y: armholeY,
-        label: 'خط کف حلقه آستین',
-        color: '#4F46E5', // Indigo
-        bgColor: 'rgba(238, 242, 255, 0.95)',
-      });
+    if (detectedBlockType === 'BODICE' || detectedBlockType === 'SKIRT') {
+      const waistLine = constructionLines.find((l) => l.label && l.label.includes('خط کمر'));
+      const waistY = waistLine
+        ? (waistLine.from.y + waistLine.to.y) / 2
+        : points.cbWaist?.y ?? points.cfWaist?.y ?? (detectedBlockType === 'SKIRT' ? 0 : null);
+      if (waistY !== null) {
+        levels.push({
+          id: 'level-waist',
+          y: waistY,
+          label: 'خط کمر',
+          color: '#0284C7',
+          bgColor: 'rgba(240, 249, 255, 0.96)',
+        });
+      }
     }
 
-    // 2. Waist Level (خط کمر)
-    const waistLine = constructionLines.find(
-      (l) => l.label && l.label.includes('خط کمر')
-    );
-    let waistY: number | null = null;
-    if (waistLine) {
-      waistY = (waistLine.from.y + waistLine.to.y) / 2;
-    } else if (points.cbWaist?.y !== undefined) {
-      waistY = points.cbWaist.y;
-    } else if (points.cfWaist?.y !== undefined) {
-      waistY = points.cfWaist.y;
-    } else if (detectedBlockType === 'SKIRT') {
-      waistY = 0;
+    if (detectedBlockType === 'BODICE' || detectedBlockType === 'SKIRT' || detectedBlockType === 'TROUSER') {
+      const hipLine = constructionLines.find((l) => l.label && l.label.includes('خط باسن'));
+      const hipY = hipLine
+        ? (hipLine.from.y + hipLine.to.y) / 2
+        : points.sideHip?.y ?? points.cbHip?.y ?? points.cfHip?.y ?? null;
+      if (hipY !== null) {
+        levels.push({
+          id: 'level-hip',
+          y: hipY,
+          label: 'خط باسن',
+          color: '#D97706',
+          bgColor: 'rgba(255, 251, 235, 0.96)',
+        });
+      }
     }
 
-    if (waistY !== null && (detectedBlockType === 'BODICE' || detectedBlockType === 'SKIRT')) {
-      levels.push({
-        id: 'level-waist',
-        y: waistY,
-        label: 'خط کمر',
-        color: '#0284C7', // Sky Blue
-        bgColor: 'rgba(240, 249, 255, 0.95)',
-      });
-    }
-
-    // 3. Hip Level (خط باسن)
-    const hipLine = constructionLines.find(
-      (l) => l.label && l.label.includes('خط باسن')
-    );
-    let hipY: number | null = null;
-    if (hipLine) {
-      hipY = (hipLine.from.y + hipLine.to.y) / 2;
-    } else if (points.sideHip?.y !== undefined) {
-      hipY = points.sideHip.y;
-    } else if (points.cbHip?.y !== undefined) {
-      hipY = points.cbHip.y;
-    } else if (points.cfHip?.y !== undefined) {
-      hipY = points.cfHip.y;
-    } else if (waistY !== null && draftResult.hipDepth) {
-      hipY = waistY + Number(draftResult.hipDepth) * 10;
-    }
-
-    if (hipY !== null && (detectedBlockType === 'BODICE' || detectedBlockType === 'SKIRT' || detectedBlockType === 'TROUSER')) {
-      levels.push({
-        id: 'level-hip',
-        y: hipY,
-        label: 'خط باسن',
-        color: '#D97706', // Amber / Ochre
-        bgColor: 'rgba(255, 251, 235, 0.95)',
-      });
-    }
-
-    // 4. Trouser additional levels: Crotch, Knee, Hem
     if (detectedBlockType === 'TROUSER') {
       const crotchLine = constructionLines.find((l) => l.label && l.label.includes('خط فاق'));
       if (crotchLine) {
@@ -452,10 +408,9 @@ export function StudioCanvas({
           y: (crotchLine.from.y + crotchLine.to.y) / 2,
           label: 'خط فاق',
           color: '#7C3AED',
-          bgColor: 'rgba(245, 243, 255, 0.95)',
+          bgColor: 'rgba(245, 243, 255, 0.96)',
         });
       }
-
       const kneeLine = constructionLines.find((l) => l.label && l.label.includes('خط زانو'));
       if (kneeLine) {
         levels.push({
@@ -463,270 +418,484 @@ export function StudioCanvas({
           y: (kneeLine.from.y + kneeLine.to.y) / 2,
           label: 'خط زانو',
           color: '#475569',
-          bgColor: 'rgba(248, 250, 252, 0.95)',
-        });
-      }
-
-      const hemLine = constructionLines.find((l) => l.label && l.label.includes('دمپا'));
-      if (hemLine) {
-        levels.push({
-          id: 'level-hem',
-          y: (hemLine.from.y + hemLine.to.y) / 2,
-          label: 'خط لبه دمپا',
-          color: '#475569',
-          bgColor: 'rgba(248, 250, 252, 0.95)',
+          bgColor: 'rgba(248, 250, 252, 0.96)',
         });
       }
     }
 
     return levels;
-  }, [constructionLines, points, detectedBlockType, draftResult]);
+  }, [constructionLines, points, detectedBlockType, draftResult.Da]);
 
-  // Panel Identification Badges (chips for pieces)
+  // Clean, accurately centered piece badges computed from contour geometry
   const panelBadges = useMemo(() => {
     const badges: Array<{
       id: string;
       x: number;
       y: number;
       title: string;
-      subtitle?: string;
-      theme: 'indigo' | 'emerald' | 'purple' | 'sky';
+      subtitle: string;
+      theme: 'indigo' | 'emerald' | 'purple';
     }> = [];
 
+    const contours = draftResult?.contours || [];
+    const getContourCenter = (idx: number, yRatio = 0.42) => {
+      const d = contours[idx];
+      if (!d) return null;
+      const sampled = sampleSvgPath(d, 8).points;
+      if (!sampled.length) return null;
+      let minX = Infinity,
+        maxX = -Infinity,
+        minY = Infinity,
+        maxY = -Infinity;
+      for (const p of sampled) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      return {
+        x: (minX + maxX) / 2,
+        y: minY + (maxY - minY) * yRatio,
+      };
+    };
+
     if (detectedBlockType === 'BODICE') {
-      // Bodice pieces: Back (CB) and Front (CF)
-      const backPts = [
-        points.nape,
-        points.backNeck,
-        points.backShoulderTip,
-        points.cbWaist,
-        points.armpitBack,
-        points.sideWaistBack,
-      ].filter(Boolean);
-
-      const frontPts = [
-        points.frontNeck,
-        points.frontNeckPit,
-        points.frontShoulderTip,
-        points.bustApex,
-        points.bustPoint,
-        points.cfWaist,
-        points.armpitFront,
-        points.frontSideWaist,
-      ].filter(Boolean);
-
-      let backX = effectiveBB.minX + effectiveBB.width * 0.25;
-      let backY = effectiveBB.minY + effectiveBB.height * 0.40;
-      if (backPts.length > 0) {
-        backX = backPts.reduce((acc, p) => acc + p.x, 0) / backPts.length;
-        backY = backPts.reduce((acc, p) => acc + p.y, 0) / backPts.length;
-      }
-
-      let frontX = effectiveBB.minX + effectiveBB.width * 0.75;
-      let frontY = effectiveBB.minY + effectiveBB.height * 0.40;
-      if (frontPts.length > 0) {
-        frontX = frontPts.reduce((acc, p) => acc + p.x, 0) / frontPts.length;
-        frontY = frontPts.reduce((acc, p) => acc + p.y, 0) / frontPts.length;
-      }
-
+      const c0 = getContourCenter(0, 0.44);
+      const c1 = getContourCenter(1, 0.44);
       badges.push({
         id: 'bodice-back',
-        x: backX,
-        y: backY,
-        title: 'الگوی بالاتنه پشت (CB)',
-        subtitle: 'راستای دولای بسته / درز پشت',
+        x: c0?.x ?? effectiveBB.minX + effectiveBB.width * 0.25,
+        y: c0?.y ?? effectiveBB.minY + effectiveBB.height * 0.42,
+        title: 'بالاتنه پشت (CB)',
+        subtitle: seamAllowanceCm > 0 ? `دولای بسته · زاپاس ${toPersianDigits(seamAllowanceCm)}cm` : 'دولای بسته پشت',
         theme: 'indigo',
       });
-
       badges.push({
         id: 'bodice-front',
-        x: frontX,
-        y: frontY,
-        title: 'الگوی بالاتنه پیش (جلو / CF)',
-        subtitle: 'خط مرکزی پیش و جادکمه',
+        x: c1?.x ?? effectiveBB.minX + effectiveBB.width * 0.75,
+        y: c1?.y ?? effectiveBB.minY + effectiveBB.height * 0.42,
+        title: 'بالاتنه پیش (CF)',
+        subtitle: seamAllowanceCm > 0 ? `خط مرکزی پیش · زاپاس ${toPersianDigits(seamAllowanceCm)}cm` : 'خط مرکزی پیش',
         theme: 'emerald',
       });
     } else if (detectedBlockType === 'SKIRT') {
-      // Skirt pieces: Back (CB) and Front (CF)
-      const midHipX = points.sideHip?.x ?? (effectiveBB.minX + effectiveBB.width * 0.5);
-      const backX = effectiveBB.minX + (midHipX - effectiveBB.minX) * 0.48;
-      const frontX = midHipX + (effectiveBB.maxX - midHipX) * 0.52;
-      const badgeY = effectiveBB.minY + effectiveBB.height * 0.38;
-
+      const c0 = getContourCenter(0, 0.42);
+      const c1 = getContourCenter(1, 0.42);
       badges.push({
         id: 'skirt-back',
-        x: backX,
-        y: badgeY,
+        x: c0?.x ?? effectiveBB.minX + effectiveBB.width * 0.25,
+        y: c0?.y ?? effectiveBB.minY + effectiveBB.height * 0.4,
         title: 'پشت دامن (CB)',
-        subtitle: 'راستای دولای بسته پشت',
+        subtitle: seamAllowanceCm > 0 ? `زیپ / دولای بسته · زاپاس ${toPersianDigits(seamAllowanceCm)}cm` : 'راستای وسط پشت',
         theme: 'indigo',
       });
-
       badges.push({
         id: 'skirt-front',
-        x: frontX,
-        y: badgeY,
+        x: c1?.x ?? effectiveBB.minX + effectiveBB.width * 0.75,
+        y: c1?.y ?? effectiveBB.minY + effectiveBB.height * 0.4,
         title: 'پیش دامن (CF)',
-        subtitle: 'راستای دولای بسته پیش',
+        subtitle: seamAllowanceCm > 0 ? `دولای بسته · زاپاس ${toPersianDigits(seamAllowanceCm)}cm` : 'راستای وسط جلو',
         theme: 'emerald',
       });
     } else if (detectedBlockType === 'TROUSER') {
-      // Trouser pieces: Front (پیش) and Back (پشت)
-      const frontCreaseX = points.frontCreaseWaist?.x ?? points.frontCreaseHem?.x;
-      const backCreaseX = points.backCreaseWaist?.x ?? points.backCreaseHem?.x;
-
-      let frontX = effectiveBB.minX + effectiveBB.width * 0.3;
-      let backX = effectiveBB.minX + effectiveBB.width * 0.7;
-
-      if (frontCreaseX !== undefined && backCreaseX !== undefined && Math.abs(frontCreaseX - backCreaseX) > 20) {
-        frontX = frontCreaseX;
-        backX = backCreaseX;
-      } else if (frontCreaseX !== undefined) {
-        frontX = frontCreaseX;
-        backX = frontCreaseX;
-      }
-
-      const badgeY = effectiveBB.minY + effectiveBB.height * 0.32;
-
+      const c0 = getContourCenter(0, 0.34);
+      const c1 = getContourCenter(1, 0.34);
       badges.push({
         id: 'trouser-front',
-        x: frontX,
-        y: badgeY,
-        title: 'پیش شلوار (جلو)',
-        subtitle: 'خط اتو و تعادل پیش',
+        x: c0?.x ?? effectiveBB.minX + effectiveBB.width * 0.28,
+        y: c0?.y ?? effectiveBB.minY + effectiveBB.height * 0.32,
+        title: 'پیش شلوار (CF)',
+        subtitle: seamAllowanceCm > 0 ? `۲ عدد قرینه · زاپاس ${toPersianDigits(seamAllowanceCm)}cm` : '۲ عدد قرینه',
         theme: 'emerald',
       });
-
       badges.push({
         id: 'trouser-back',
-        x: backX,
-        y: badgeY + (frontX === backX ? 24 : 0),
-        title: 'پشت شلوار',
-        subtitle: 'بلندی فاق و ساسون پشت',
+        x: c1?.x ?? effectiveBB.minX + effectiveBB.width * 0.72,
+        y: c1?.y ?? effectiveBB.minY + effectiveBB.height * 0.32,
+        title: 'پشت شلوار (CB)',
+        subtitle: seamAllowanceCm > 0 ? `۲ عدد قرینه · زاپاس ${toPersianDigits(seamAllowanceCm)}cm` : '۲ عدد قرینه',
         theme: 'indigo',
       });
     } else if (detectedBlockType === 'SLEEVE') {
-      // Sleeve piece: crown and body
-      const sleeveCenterX = points.centerWrist?.x ?? (effectiveBB.minX + effectiveBB.width / 2);
-      const crownY = points.crownApex?.y ?? effectiveBB.minY;
-      const badgeY = crownY + 110;
-
+      const c0 = getContourCenter(0, 0.42);
       badges.push({
         id: 'sleeve-body',
-        x: sleeveCenterX,
-        y: badgeY,
-        title: 'تاج و بدنه آستین (پشت / جلو)',
-        subtitle: 'سمت راست: پیش | سمت چپ: پشت',
+        x: c0?.x ?? effectiveBB.minX + effectiveBB.width / 2,
+        y: c0?.y ?? effectiveBB.minY + effectiveBB.height * 0.42,
+        title: 'آستین (راست: پیش | چپ: پشت)',
+        subtitle: seamAllowanceCm > 0 ? `۲ عدد قرینه · زاپاس ${toPersianDigits(seamAllowanceCm)}cm` : '۲ عدد قرینه',
         theme: 'purple',
       });
     }
 
     return badges;
-  }, [detectedBlockType, points, effectiveBB]);
+  }, [detectedBlockType, draftResult?.contours, effectiveBB, seamAllowanceCm]);
+
+  // Deduplicated, collision-filtered points for Educational Mode
+  const renderedPoints = useMemo(() => {
+    if (isCutReady || !showPointLabels) return [];
+
+    // Group points by rounded coordinate so sleeve aliases (crownApex / point1 / pt1) don't stack
+    const coordGroups = new Map<string, Array<{ id: string; pt: { x: number; y: number; label?: string } }>>();
+    for (const [id, pt] of Object.entries(points)) {
+      if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+      if (isStepActive && !isFinalStep && visibleElementSet.size > 0 && !visibleElementSet.has(id)) {
+        continue;
+      }
+      const key = `${Math.round(pt.x * 2)}:${Math.round(pt.y * 2)}`;
+      const list = coordGroups.get(key) || [];
+      list.push({ id, pt });
+      coordGroups.set(key, list);
+    }
+
+    // Pick single best representative key per coordinate
+    const deduped: Array<{
+      id: string;
+      pt: { x: number; y: number; label?: string };
+      isCurrent: boolean;
+      priority: number;
+      label: string;
+    }> = [];
+
+    for (const group of coordGroups.values()) {
+      group.sort((a, b) => {
+        const aCur = currentStepElementSet.has(a.id) ? 1 : 0;
+        const bCur = currentStepElementSet.has(b.id) ? 1 : 0;
+        if (aCur !== bCur) return bCur - aCur;
+        const aAlias = /^pt\d+$/i.test(a.id) ? 2 : /^point\d+$/i.test(a.id) ? 1 : 0;
+        const bAlias = /^pt\d+$/i.test(b.id) ? 2 : /^point\d+$/i.test(b.id) ? 1 : 0;
+        return aAlias - bAlias;
+      });
+      const chosen = group[0];
+      const isCurrent = group.some((g) => currentStepElementSet.has(g.id));
+      const isActive = group.some((g) => activeElements.includes(g.id));
+      const isPinnedOrHovered =
+        (pinnedItem?.kind === 'POINT' && group.some((g) => g.id === pinnedItem.id)) ||
+        (hoveredItem?.kind === 'POINT' && group.some((g) => g.id === hoveredItem.id));
+
+      const priority = isPinnedOrHovered ? 4 : isActive ? 3 : isCurrent ? 2 : 1;
+      deduped.push({
+        id: chosen.id,
+        pt: chosen.pt,
+        isCurrent,
+        priority,
+        label: resolvePointLabel(chosen.id, chosen.pt.label),
+      });
+    }
+
+    // Sort highest priority first so collision check protects active/current/hovered labels
+    deduped.sort((a, b) => b.priority - a.priority);
+
+    const placedRects: LabelRect[] = [];
+    const padOffset = 6 * uiScale;
+    const badgeH = 16 * uiScale;
+
+    return deduped.map((item) => {
+      const charW = 5.4 * uiScale;
+      const badgeW = Math.max(24 * uiScale, item.label.length * charW + 12 * uiScale);
+
+      const candidates: Array<{ x: number; y: number }> = [
+        { x: item.pt.x + padOffset, y: item.pt.y - badgeH / 2 },
+        { x: item.pt.x - badgeW - padOffset, y: item.pt.y - badgeH / 2 },
+        { x: item.pt.x - badgeW / 2, y: item.pt.y - badgeH - padOffset },
+        { x: item.pt.x - badgeW / 2, y: item.pt.y + padOffset },
+      ];
+
+      let placedPos: { x: number; y: number } | null = null;
+      for (const cand of candidates) {
+        const rect: LabelRect = {
+          x1: cand.x,
+          y1: cand.y,
+          x2: cand.x + badgeW,
+          y2: cand.y + badgeH,
+        };
+        if (!placedRects.some((r) => rectsOverlap(r, rect, 3 * uiScale))) {
+          placedRects.push(rect);
+          placedPos = cand;
+          break;
+        }
+      }
+
+      // Always render text for active/hovered/current point even if crowded
+      if (!placedPos && item.priority >= 3) {
+        placedPos = candidates[0];
+      }
+
+      return {
+        ...item,
+        badgeW,
+        badgeH,
+        placedPos,
+      };
+    });
+  }, [
+    isCutReady,
+    showPointLabels,
+    points,
+    isStepActive,
+    isFinalStep,
+    visibleElementSet,
+    currentStepElementSet,
+    activeElements,
+    pinnedItem,
+    hoveredItem,
+    uiScale,
+  ]);
+
+  const stopBtnPointer = (e: React.PointerEvent) => {
+    e.stopPropagation();
+  };
 
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-[620px] bg-slate-50 dark:bg-slate-950 rounded-2xl border overflow-hidden select-none cursor-grab active:cursor-grabbing shadow-inner"
-      onWheel={handleWheel}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      className={`relative w-full h-[520px] sm:h-[620px] bg-slate-50 dark:bg-slate-950 rounded-2xl border overflow-hidden select-none touch-none shadow-inner ${
+        isDragging ? 'cursor-grabbing' : 'cursor-grab'
+      }`}
     >
-      {/* Floating Canvas Controls */}
-      <div className="absolute top-4 left-4 z-20 flex flex-wrap items-center gap-1.5 bg-background/90 backdrop-blur border rounded-xl p-1.5 shadow-md">
-        <button
-          type="button"
-          onClick={() => setZoom((z) => clampZoom(z + 0.25))}
-          className="p-1.5 hover:bg-muted rounded-lg text-foreground transition-colors"
-          title="بزرگ‌نمایی (+)"
-        >
-          <ZoomIn className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setZoom((z) => clampZoom(z - 0.25))}
-          className="p-1.5 hover:bg-muted rounded-lg text-foreground transition-colors"
-          title="کوچک‌نمایی (-)"
-        >
-          <ZoomOut className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={resetView}
-          className="p-1.5 hover:bg-muted rounded-lg text-foreground transition-colors"
-          title="بازنشانی زاویه دید (۱۰۰٪)"
-        >
-          <RotateCcw className="h-4 w-4" />
-        </button>
-        <span className="text-xs font-mono font-bold px-2 text-muted-foreground border-r">
-          {toPersianDigits(Math.round(zoom * 100))}%
-        </span>
+      {/* Floating Canvas Controls Toolbar */}
+      <div
+        onPointerDown={stopBtnPointer}
+        className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
+      >
+        <div className="flex flex-wrap items-center gap-1 bg-background/92 backdrop-blur border rounded-xl p-1.5 shadow-md pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => clampZoom(z + 0.25))}
+            className="p-1.5 hover:bg-muted rounded-lg text-foreground transition-colors"
+            title="بزرگ‌نمایی"
+          >
+            <ZoomIn className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => clampZoom(z - 0.25))}
+            className="p-1.5 hover:bg-muted rounded-lg text-foreground transition-colors"
+            title="کوچک‌نمایی"
+          >
+            <ZoomOut className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={resetView}
+            className="flex items-center gap-1 px-2 py-1 hover:bg-muted rounded-lg text-xs font-bold text-foreground transition-colors"
+            title="جای‌گذاری کامل الگو در مرکز کادر"
+          >
+            <Maximize2 className="h-3.5 w-3.5 text-primary" />
+            <span className="hidden sm:inline">جای‌گذاری کامل در کادر</span>
+          </button>
+          <span className="text-xs font-mono font-bold px-2 text-muted-foreground border-r">
+            {toPersianDigits(Math.round(zoom * 100))}%
+          </span>
 
-        {/* Separator */}
-        <div className="h-4 w-px bg-border mx-0.5" />
+          <div className="h-4 w-px bg-border mx-0.5" />
 
-        {/* Show/Hide Initial Drafting Frame Toggle */}
-        <button
-          type="button"
-          onClick={() => setShowInitialFrame((prev) => !prev)}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors ${
-            showInitialFrame
-              ? 'bg-primary/10 text-primary border border-primary/30 font-bold'
-              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-          }`}
-          title="نمایش / مخفی‌سازی کادر مستطیل اولیه الگو"
-        >
-          <Square className="h-3.5 w-3.5" />
-          <span>کادر اولیه</span>
-        </button>
+          {/* A4 Tiling Overlay Toggle */}
+          <button
+            type="button"
+            onClick={onToggleA4Tiling}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors ${
+              showA4Tiling
+                ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200 border border-sky-300 dark:border-sky-700 font-bold'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+            title="نمایش / مخفی‌سازی شبکه برش صفحات A4"
+          >
+            <Grid3X3 className="h-3.5 w-3.5" />
+            <span>خط‌کش صفحات A4</span>
+            <span className="text-[10px] font-mono opacity-80">
+              ({toPersianDigits(a4Tiling.totalPages)})
+            </span>
+          </button>
 
-        {/* Show/Hide Reference Levels & CB/CF Toggle */}
-        <button
-          type="button"
-          onClick={() => setShowRefLines((prev) => !prev)}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors ${
-            showRefLines
-              ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold'
-              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-          }`}
-          title="نمایش / مخفی‌سازی خطوط مبنا و شاخص‌های CB و CF"
-        >
-          <Layers className="h-3.5 w-3.5" />
-          <span>خطوط مبنا (CB/CF)</span>
-        </button>
+          {/* Panel Badges Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowPanelBadges((prev) => !prev)}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors ${
+              showPanelBadges
+                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+            title="نمایش / مخفی‌سازی عنوان قطعات الگو"
+          >
+            <Bookmark className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">قطعات</span>
+          </button>
 
-        {/* Show/Hide Panel Identification Badges Toggle */}
-        <button
-          type="button"
-          onClick={() => setShowPanelBadges((prev) => !prev)}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors ${
-            showPanelBadges
-              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold'
-              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-          }`}
-          title="نمایش / مخفی‌سازی نام و شناسه قطعات الگو (پیش و پشت)"
-        >
-          <Bookmark className="h-3.5 w-3.5" />
-          <span>قطعات الگو</span>
-        </button>
+          {/* Educational-only Controls */}
+          {!isCutReady && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowInitialFrame((prev) => !prev)}
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-colors ${
+                  showInitialFrame
+                    ? 'bg-primary/10 text-primary border border-primary/30 font-bold'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+                title="نمایش / مخفی‌سازی کادر اولیه"
+              >
+                <Square className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">کادر</span>
+              </button>
 
-        {/* Show/Hide Points & Labels Toggle */}
-        <button
-          type="button"
-          onClick={() => setShowPointLabels((prev) => !prev)}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors ${
-            showPointLabels
-              ? 'bg-primary/10 text-primary border border-primary/30 font-bold'
-              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-          }`}
-          title="نمایش / مخفی‌سازی نام نقاط الگو"
-        >
-          <Tag className="h-3.5 w-3.5" />
-          <span>نقاط</span>
-        </button>
+              <button
+                type="button"
+                onClick={() => setShowRefLines((prev) => !prev)}
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-colors ${
+                  showRefLines
+                    ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+                title="نمایش / مخفی‌سازی خطوط مبنا (CB/CF، کمر، باسن)"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">خطوط مبنا</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPointLabels((prev) => !prev)}
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-colors ${
+                  showPointLabels
+                    ? 'bg-primary/10 text-primary border border-primary/30 font-bold'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+                title="نمایش / مخفی‌سازی نقاط و برچسب‌ها"
+              >
+                <Tag className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">نقاط</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
+
+      {/* Sleek Corner Inspector Pill (Shows formula/details on hover or click) */}
+      <div
+        onPointerDown={stopBtnPointer}
+        className="absolute bottom-3 right-3 z-20 max-w-xs sm:max-w-sm pointer-events-auto"
+      >
+        {activeInspected ? (
+          <div className="bg-background/95 backdrop-blur border border-primary/30 rounded-xl px-3.5 py-2.5 shadow-lg space-y-1">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    activeInspected.kind === 'POINT'
+                      ? 'bg-primary'
+                      : activeInspected.kind === 'LINE'
+                      ? 'bg-indigo-600'
+                      : 'bg-rose-600'
+                  }`}
+                />
+                <span className="text-xs font-black text-foreground">{activeInspected.label}</span>
+              </div>
+              {pinnedItem && (
+                <button
+                  type="button"
+                  onClick={() => setPinnedItem(null)}
+                  className="p-0.5 rounded hover:bg-muted text-muted-foreground"
+                  title="بستن"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {activeInspected.kind === 'POINT' && (
+              <div className="text-[11px] text-muted-foreground space-y-0.5">
+                <div className="font-mono" dir="ltr">
+                  X: {toPersianDigits((activeInspected.xMm / 10).toFixed(1))} cm · Y:{' '}
+                  {toPersianDigits((activeInspected.yMm / 10).toFixed(1))} cm
+                </div>
+                {activeInspected.stepTitle && (
+                  <p className="text-[10px] text-primary font-semibold">
+                    مرحله: {activeInspected.stepTitle}
+                  </p>
+                )}
+                {activeInspected.values && Object.keys(activeInspected.values).length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {Object.entries(activeInspected.values).map(([k, v]) => (
+                      <span
+                        key={k}
+                        className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-medium text-foreground"
+                      >
+                        {k}: <strong className="font-mono text-primary">{toPersianDigits(String(v))}</strong>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeInspected.kind === 'LINE' && (
+              <div className="text-[11px] text-muted-foreground space-y-0.5">
+                <div>
+                  طول خط:{' '}
+                  <strong className="font-mono text-primary">
+                    {toPersianDigits(activeInspected.lengthCm.toFixed(1))} cm
+                  </strong>{' '}
+                  · <span>{activeInspected.typeLabel}</span>
+                </div>
+                {activeInspected.stepTitle && (
+                  <p className="text-[10px] text-primary font-semibold">
+                    مرحله: {activeInspected.stepTitle}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {activeInspected.kind === 'NOTCH' && (
+              <div className="text-[11px] text-muted-foreground font-mono" dir="ltr">
+                چرت موازنه · X: {toPersianDigits((activeInspected.xMm / 10).toFixed(1))} cm · Y:{' '}
+                {toPersianDigits((activeInspected.yMm / 10).toFixed(1))} cm
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="bg-background/85 backdrop-blur border rounded-xl px-3 py-1.5 shadow-sm flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <Info className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span>
+              {isCutReady
+                ? 'روی چرت‌ها حرکت کنید تا موقعیت موازنه نمایش داده شود'
+                : 'برای مشاهده اندازه و فرمول، روی هر نقطه یا خط کلیک یا هاور کنید'}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Cut-Ready Legend Pill (Bottom Left) */}
+      {isCutReady && (
+        <div
+          onPointerDown={stopBtnPointer}
+          className="hidden sm:flex absolute bottom-3 left-3 z-20 items-center gap-3 bg-background/90 backdrop-blur border rounded-xl px-3 py-1.5 shadow-sm text-[10px] font-bold text-foreground pointer-events-auto"
+        >
+          <span className="flex items-center gap-1">
+            <span className="inline-block w-3.5 h-0.5 bg-slate-900 dark:bg-slate-100" />
+            خط دوخت
+          </span>
+          {seamAllowanceCm > 0 && (
+            <span className="flex items-center gap-1 text-rose-600">
+              <span className="inline-block w-3.5 border-t-2 border-dashed border-rose-600" />
+              زاپاس برش ({toPersianDigits(seamAllowanceCm)}cm)
+            </span>
+          )}
+          <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+            <span className="inline-block w-3 h-0.5 bg-emerald-600" />
+            راستای پارچه
+          </span>
+          <span className="flex items-center gap-1 text-rose-600">
+            <span className="inline-block h-2 w-2 bg-rose-600 rotate-45" />
+            چرت موازنه
+          </span>
+        </div>
+      )}
 
       {/* SVG Canvas Viewport */}
       <svg
@@ -747,454 +916,498 @@ export function StudioCanvas({
             <path d="M 0 0 L 10 5 L 0 10 z" fill="#059669" />
           </marker>
           <pattern id="grid-pattern" width="100" height="100" patternUnits="userSpaceOnUse">
-            <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#E2E8F0" strokeWidth="0.5" />
+            <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#E2E8F0" strokeWidth="0.6" />
           </pattern>
         </defs>
 
-        {/* 10cm Grid Background */}
+        {/* 10cm CAD Grid Background */}
         <rect
-          x={effectiveBB.minX - 600}
-          y={effectiveBB.minY - 600}
-          width={effectiveBB.width + 1200}
-          height={effectiveBB.height + 1200}
+          x={effectiveBB.minX - 800}
+          y={effectiveBB.minY - 800}
+          width={effectiveBB.width + 1600}
+          height={effectiveBB.height + 1600}
           fill="url(#grid-pattern)"
-          opacity="0.6"
+          opacity="0.55"
         />
 
-        {/* 5cm x 5cm Calibration Square (At top left of workspace) */}
-        <g id="calibration-square" transform={`translate(${effectiveBB.minX + 20}, ${effectiveBB.minY + 20})`}>
-          <rect
-            width="50"
-            height="50"
-            fill="none"
-            stroke="#2563EB"
-            strokeWidth="0.8"
-            strokeDasharray="2,2"
-          />
-          <text
-            x="25"
-            y="25"
-            fontFamily="Vazirmatn"
-            fontSize="3.2"
-            textAnchor="middle"
-            dominantBaseline="middle"
-            fill="#1E293B"
-          >
-            مربع کالیبراسیون ۵×۵ cm
-          </text>
-        </g>
-
-        {/* Fallback Initial Drafting Frame (When no explicit frame lines provided) */}
-        {showInitialFrame && !hasFrameLinesInResult && (
-          <g id="layer-initial-drafting-frame">
-            <rect
-              x={effectiveBB.minX}
-              y={effectiveBB.minY}
-              width={effectiveBB.width}
-              height={effectiveBB.height}
-              fill="none"
-              stroke={isStepActive && currentStepIndex === 0 ? '#7C3AED' : '#94A3B8'}
-              strokeWidth={isStepActive && currentStepIndex === 0 ? '1.2' : '0.9'}
-              strokeDasharray="4,4"
-            />
-            <text
-              x={effectiveBB.minX + 8}
-              y={effectiveBB.minY + 14}
-              fill={isStepActive && currentStepIndex === 0 ? '#7C3AED' : '#94A3B8'}
-              fontSize="3.2"
-              fontFamily="Vazirmatn"
-              fontWeight="bold"
-              className="select-none"
-            >
-              کادر مستطیل اولیه ({toPersianDigits(Math.round(effectiveBB.width / 10))} × {toPersianDigits(Math.round(effectiveBB.height / 10))} cm)
-            </text>
-          </g>
-        )}
-
-        {/* Layer 1: Structured Construction Lines */}
-        <g id="layer-construction-lines">
-          {constructionLines.map((line, idx) => {
-            const isFrame = line.type === 'frame';
-            if (isFrame && !showInitialFrame) return null;
-
-            // Progressive step display: hide lines defined for future steps
-            if (isStepActive && line.stepIndex !== undefined && line.stepIndex > currentStepIndex) {
-              return null;
-            }
-
-            const isCurrentStepLine =
-              isStepActive &&
-              (line.stepIndex === currentStepIndex ||
-                (line.label && currentStepElementSet.has(line.label)) ||
-                (isFrame && currentStepIndex === 0));
-
-            let stroke = isFrame ? '#94A3B8' : line.type === 'axis' ? '#94A3B8' : '#CBD5E1';
-            let strokeWidth = isFrame ? '0.9' : line.type === 'axis' ? '0.7' : '0.5';
-            let strokeDasharray = isFrame ? '4,4' : line.type === 'axis' ? '6,3' : '3,3';
-
-            if (isCurrentStepLine) {
-              stroke = '#7C3AED';
-              strokeWidth = '1.3';
-              strokeDasharray = isFrame ? '4,4' : 'none';
-            }
-
-            const mx = (line.from.x + line.to.x) / 2;
-            const my = (line.from.y + line.to.y) / 2;
-            const textLen = line.label?.length || 0;
-            const badgeW = Math.max(18, textLen * 2.2 + 8);
-            const badgeH = 5.6;
-
-            return (
-              <g key={`cline-${idx}`}>
-                <line
-                  x1={line.from.x}
-                  y1={line.from.y}
-                  x2={line.to.x}
-                  y2={line.to.y}
-                  stroke={stroke}
-                  strokeWidth={strokeWidth}
-                  strokeDasharray={strokeDasharray}
-                />
-                {line.label && (
-                  <g className="pointer-events-none select-none">
-                    <rect
-                      x={mx - badgeW / 2}
-                      y={my - badgeH / 2}
-                      width={badgeW}
-                      height={badgeH}
-                      rx="3"
-                      fill="rgba(255,255,255,0.85)"
-                      stroke={isCurrentStepLine ? '#C084FC' : '#CBD5E1'}
-                      strokeWidth="0.4"
-                    />
-                    <text
-                      x={mx}
-                      y={my}
-                      fill={isCurrentStepLine ? '#7C3AED' : '#475569'}
-                      fontSize="2.9"
-                      fontWeight={isCurrentStepLine ? 'bold' : 'normal'}
-                      fontFamily="Vazirmatn"
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                    >
-                      {line.label}
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
-        </g>
-
-        {/* Layer 2: Contours / True Pattern Cut Outline */}
-        <g id="layer-pattern-cut-outline">
-          {draftResult.contours?.map((cmd, i) => {
-            const shouldRenderFull = showAll || isFinalStep;
-            return (
-              <path
-                key={i}
-                d={cmd}
-                stroke="#0F172A"
-                strokeWidth={shouldRenderFull ? '1.5' : '1.0'}
-                strokeDasharray={shouldRenderFull ? 'none' : '4,4'}
-                fill={shouldRenderFull ? 'rgba(248, 250, 252, 0.4)' : 'none'}
-                opacity={shouldRenderFull ? 1 : 0.3}
-              />
-            );
-          })}
-        </g>
-
-        {/* Layer 3: Horizontal Reference Levels (خط کف حلقه، خط کمر، خط باسن) */}
-        {showRefLines && (
-          <g id="layer-horizontal-reference-levels" className="pointer-events-none select-none">
-            {horizontalLevels.map((lvl) => {
-              const lineX1 = effectiveBB.minX - 25;
-              const lineX2 = effectiveBB.maxX + 25;
-              const badgeW = lvl.label.length * 2.3 + 12;
-
+        {/* A4 Tiling Grid Overlay (Preview of 190mm x 277mm printable tiles) */}
+        {showA4Tiling && (
+          <g id="layer-a4-tiling-overlay" className="pointer-events-none select-none">
+            {a4Tiling.pages.map((page) => {
+              const tileX = effectiveBB.minX + page.xOffsetMm;
+              const tileY = effectiveBB.minY + page.yOffsetMm;
+              const badgeW = 28 * uiScale;
+              const badgeH = 16 * uiScale;
               return (
-                <g key={lvl.id}>
-                  {/* Full-width dashed level reference line */}
-                  <line
-                    x1={lineX1}
-                    y1={lvl.y}
-                    x2={lineX2}
-                    y2={lvl.y}
-                    stroke={lvl.color}
-                    strokeWidth="0.8"
-                    strokeDasharray="6,4"
-                    opacity="0.85"
+                <g key={page.indexLabel}>
+                  <rect
+                    x={tileX}
+                    y={tileY}
+                    width={a4Tiling.effWidthMm}
+                    height={a4Tiling.effHeightMm}
+                    fill="rgba(14, 165, 233, 0.035)"
+                    stroke="#0284C7"
+                    strokeWidth={1.1 * strokeUnit}
+                    strokeDasharray={`${5 * strokeUnit},${4 * strokeUnit}`}
                   />
-
-                  {/* Left Margin Badge */}
-                  <g transform={`translate(${effectiveBB.minX - 28}, ${lvl.y})`}>
-                    <rect
-                      x={-badgeW - 2}
-                      y="-5"
-                      width={badgeW}
-                      height="10"
-                      rx="3"
-                      fill={lvl.bgColor}
-                      stroke={lvl.color}
-                      strokeWidth="0.6"
-                    />
-                    <text
-                      x={-badgeW / 2 - 2}
-                      y="0"
-                      fill={lvl.color}
-                      fontSize="2.9"
-                      fontWeight="bold"
-                      fontFamily="Vazirmatn"
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                    >
-                      {lvl.label}
-                    </text>
-                  </g>
-
-                  {/* Right Margin Badge */}
-                  <g transform={`translate(${effectiveBB.maxX + 28}, ${lvl.y})`}>
-                    <rect
-                      x="2"
-                      y="-5"
-                      width={badgeW}
-                      height="10"
-                      rx="3"
-                      fill={lvl.bgColor}
-                      stroke={lvl.color}
-                      strokeWidth="0.6"
-                    />
-                    <text
-                      x={badgeW / 2 + 2}
-                      y="0"
-                      fill={lvl.color}
-                      fontSize="2.9"
-                      fontWeight="bold"
-                      fontFamily="Vazirmatn"
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                    >
-                      {lvl.label}
-                    </text>
-                  </g>
+                  <rect
+                    x={tileX + 4 * uiScale}
+                    y={tileY + 4 * uiScale}
+                    width={badgeW}
+                    height={badgeH}
+                    rx={3 * uiScale}
+                    fill="rgba(2, 132, 199, 0.9)"
+                  />
+                  <text
+                    x={tileX + 4 * uiScale + badgeW / 2}
+                    y={tileY + 4 * uiScale + badgeH / 2}
+                    fill="#FFFFFF"
+                    fontFamily="Vazirmatn, sans-serif"
+                    fontSize={9.5 * uiScale}
+                    fontWeight="bold"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                  >
+                    {page.indexLabel}
+                  </text>
                 </g>
               );
             })}
           </g>
         )}
 
-        {/* Layer 4: Prominent Vertical CB and CF Indicators and Badges */}
-        {showRefLines && cbCfInfo.active && (
-          <g id="layer-cb-cf-indicators" className="pointer-events-none select-none">
-            {/* Center Back (CB) */}
-            <g id="indicator-cb">
-              {/* Highlight line along CB */}
-              <line
-                x1={cbCfInfo.cb.x}
-                y1={cbCfInfo.cb.yTop}
-                x2={cbCfInfo.cb.x}
-                y2={cbCfInfo.cb.yBottom}
-                stroke="#4F46E5"
-                strokeWidth="1.5"
-                strokeDasharray="6,3"
-                opacity="0.9"
-              />
+        {/* 5cm x 5cm Calibration Square (neatly positioned above top-left edge outside contours) */}
+        <g
+          id="calibration-square"
+          transform={`translate(${effectiveBB.minX}, ${effectiveBB.minY - 58})`}
+          className="pointer-events-none select-none"
+        >
+          <rect
+            width="50"
+            height="50"
+            fill="rgba(37, 99, 235, 0.04)"
+            stroke="#2563EB"
+            strokeWidth={0.9 * strokeUnit}
+            strokeDasharray="3,2"
+          />
+          <text
+            x="56"
+            y="25"
+            fontFamily="Vazirmatn"
+            fontSize={8.5 * uiScale}
+            fontWeight="bold"
+            dominantBaseline="central"
+            fill="#1D4ED8"
+          >
+            مربع کالیبراسیون ۵×۵ cm
+          </text>
+        </g>
 
-              {/* CB Top Badge */}
-              <g transform={`translate(${cbCfInfo.cb.x}, ${cbCfInfo.cb.yTop - 12})`}>
+        {/* EDUCATIONAL MODE LAYERS ONLY */}
+        {!isCutReady && (
+          <>
+            {/* Fallback Initial Drafting Frame */}
+            {showInitialFrame && !hasFrameLinesInResult && (
+              <g id="layer-initial-drafting-frame" className="pointer-events-none select-none">
                 <rect
-                  x="-42"
-                  y="-6"
-                  width="84"
-                  height="12"
-                  rx="4"
-                  fill="#312E81"
-                  stroke="#6366F1"
-                  strokeWidth="0.6"
+                  x={effectiveBB.minX}
+                  y={effectiveBB.minY}
+                  width={effectiveBB.width}
+                  height={effectiveBB.height}
+                  fill="none"
+                  stroke={isStepActive && currentStepIndex === 0 ? '#7C3AED' : '#94A3B8'}
+                  strokeWidth={(isStepActive && currentStepIndex === 0 ? 1.4 : 0.9) * strokeUnit}
+                  strokeDasharray="5,4"
                 />
-                <text
-                  x="0"
-                  y="0"
-                  fill="#FFFFFF"
-                  fontSize="3.4"
-                  fontWeight="bold"
-                  fontFamily="Vazirmatn"
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                >
-                  خط مرکزی پشت (CB)
-                </text>
               </g>
+            )}
 
-              {/* CB Mid-Vertical Badge (Rotated along edge) */}
-              <g transform={`translate(${cbCfInfo.cb.x - 9}, ${(cbCfInfo.cb.yTop + cbCfInfo.cb.yBottom) / 2}) rotate(-90)`}>
-                <rect
-                  x="-44"
-                  y="-6"
-                  width="88"
-                  height="12"
-                  rx="4"
-                  fill="rgba(49, 46, 129, 0.95)"
-                  stroke="#818CF8"
-                  strokeWidth="0.6"
-                />
-                <text
-                  x="0"
-                  y="0"
-                  fill="#FFFFFF"
-                  fontSize="3.3"
-                  fontWeight="bold"
-                  fontFamily="Vazirmatn"
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                >
-                  خط مرکزی پشت (CB)
-                </text>
-              </g>
+            {/* Layer 1: Progressive Construction Lines (interactive, clean, zero label clutter) */}
+            <g id="layer-construction-lines">
+              {constructionLines.map((line, idx) => {
+                const isFrame = line.type === 'frame';
+                if (isFrame && !showInitialFrame) return null;
 
-              {/* CB Bottom Badge */}
-              <g transform={`translate(${cbCfInfo.cb.x}, ${cbCfInfo.cb.yBottom + 12})`}>
-                <rect
-                  x="-42"
-                  y="-6"
-                  width="84"
-                  height="12"
-                  rx="4"
-                  fill="#312E81"
-                  stroke="#6366F1"
-                  strokeWidth="0.6"
-                />
-                <text
-                  x="0"
-                  y="0"
-                  fill="#FFFFFF"
-                  fontSize="3.4"
-                  fontWeight="bold"
-                  fontFamily="Vazirmatn"
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                >
-                  خط مرکزی پشت (CB)
-                </text>
-              </g>
+                // Progressive step visibility: line.stepIndex <= currentStepIndex
+                if (isStepActive && line.stepIndex !== undefined && line.stepIndex > currentStepIndex) {
+                  return null;
+                }
+
+                const isCurrentStepLine =
+                  isStepActive &&
+                  (line.stepIndex === currentStepIndex ||
+                    (line.label && currentStepElementSet.has(line.label)) ||
+                    (isFrame && currentStepIndex === 0));
+
+                const isInspectedLine =
+                  activeInspected?.kind === 'LINE' && activeInspected.idx === idx;
+
+                let stroke = isFrame ? '#94A3B8' : line.type === 'axis' ? '#64748B' : '#CBD5E1';
+                let strokeWidth = (isFrame ? 1.0 : line.type === 'axis' ? 0.9 : 0.75) * strokeUnit;
+                let strokeDasharray = isFrame ? '5,4' : line.type === 'axis' ? '7,3' : '3,3';
+
+                if (isCurrentStepLine) {
+                  stroke = '#7C3AED';
+                  strokeWidth = 1.6 * strokeUnit;
+                  strokeDasharray = isFrame ? '5,4' : 'none';
+                }
+                if (isInspectedLine) {
+                  stroke = '#D97706';
+                  strokeWidth = 2.2 * strokeUnit;
+                }
+
+                const lengthCm = Math.hypot(line.to.x - line.from.x, line.to.y - line.from.y) / 10;
+                const typeLabel =
+                  line.type === 'frame'
+                    ? 'کادر اولیه'
+                    : line.type === 'axis'
+                    ? 'محور تعادل'
+                    : 'خط راهنما';
+                const stepTitle =
+                  line.stepIndex !== undefined ? steps[line.stepIndex]?.titleFa : undefined;
+                const linePayload: InspectedItem = {
+                  kind: 'LINE',
+                  idx,
+                  label: line.label || 'خط ساختار الگو',
+                  lengthCm,
+                  typeLabel,
+                  stepTitle,
+                };
+
+                return (
+                  <g
+                    key={`cline-${idx}`}
+                    className="cursor-pointer"
+                    onMouseEnter={() => setHoveredItem(linePayload)}
+                    onMouseLeave={() =>
+                      setHoveredItem((cur) => (cur?.kind === 'LINE' && cur.idx === idx ? null : cur))
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPinnedItem(linePayload);
+                    }}
+                  >
+                    <line
+                      x1={line.from.x}
+                      y1={line.from.y}
+                      x2={line.to.x}
+                      y2={line.to.y}
+                      stroke={stroke}
+                      strokeWidth={strokeWidth}
+                      strokeDasharray={strokeDasharray}
+                    />
+                    {/* Invisible wide hit target for easy hover/click */}
+                    <line
+                      x1={line.from.x}
+                      y1={line.from.y}
+                      x2={line.to.x}
+                      y2={line.to.y}
+                      stroke="transparent"
+                      strokeWidth={10 * strokeUnit}
+                    />
+                  </g>
+                );
+              })}
             </g>
 
-            {/* Center Front (CF) */}
-            <g id="indicator-cf">
-              {/* Highlight line along CF */}
-              <line
-                x1={cbCfInfo.cf.x}
-                y1={cbCfInfo.cf.yTop}
-                x2={cbCfInfo.cf.x}
-                y2={cbCfInfo.cf.yBottom}
-                stroke="#059669"
-                strokeWidth="1.5"
-                strokeDasharray="6,3"
-                opacity="0.9"
-              />
-
-              {/* CF Top Badge */}
-              <g transform={`translate(${cbCfInfo.cf.x}, ${cbCfInfo.cf.yTop - 12})`}>
-                <rect
-                  x="-42"
-                  y="-6"
-                  width="84"
-                  height="12"
-                  rx="4"
-                  fill="#065F46"
-                  stroke="#10B981"
-                  strokeWidth="0.6"
-                />
-                <text
-                  x="0"
-                  y="0"
-                  fill="#FFFFFF"
-                  fontSize="3.4"
-                  fontWeight="bold"
-                  fontFamily="Vazirmatn"
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                >
-                  خط مرکزی جلو (CF)
-                </text>
+            {/* Layer 3: Horizontal Reference Levels (Clean margin tags only) */}
+            {showRefLines && (
+              <g id="layer-horizontal-reference-levels" className="pointer-events-none select-none">
+                {horizontalLevels.map((lvl) => {
+                  const badgeW = Math.max(38 * uiScale, lvl.label.length * 5.2 * uiScale + 12 * uiScale);
+                  const badgeH = 15 * uiScale;
+                  return (
+                    <g key={lvl.id}>
+                      <line
+                        x1={effectiveBB.minX - 18}
+                        y1={lvl.y}
+                        x2={effectiveBB.maxX + 18}
+                        y2={lvl.y}
+                        stroke={lvl.color}
+                        strokeWidth={0.85 * strokeUnit}
+                        strokeDasharray="6,4"
+                        opacity="0.7"
+                      />
+                      <g transform={`translate(${effectiveBB.minX - 20}, ${lvl.y})`}>
+                        <rect
+                          x={-badgeW}
+                          y={-badgeH / 2}
+                          width={badgeW}
+                          height={badgeH}
+                          rx={3.5 * uiScale}
+                          fill={lvl.bgColor}
+                          stroke={lvl.color}
+                          strokeWidth={0.7 * strokeUnit}
+                        />
+                        <text
+                          x={-badgeW / 2}
+                          y={0}
+                          fill={lvl.color}
+                          fontSize={8.5 * uiScale}
+                          fontWeight="bold"
+                          fontFamily="Vazirmatn"
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                        >
+                          {lvl.label}
+                        </text>
+                      </g>
+                    </g>
+                  );
+                })}
               </g>
+            )}
 
-              {/* CF Mid-Vertical Badge (Rotated along edge) */}
-              <g transform={`translate(${cbCfInfo.cf.x + 9}, ${(cbCfInfo.cf.yTop + cbCfInfo.cf.yBottom) / 2}) rotate(90)`}>
-                <rect
-                  x="-44"
-                  y="-6"
-                  width="88"
-                  height="12"
-                  rx="4"
-                  fill="rgba(6, 95, 70, 0.95)"
-                  stroke="#34D399"
-                  strokeWidth="0.6"
+            {/* Layer 4: Clean Top CB & CF Indicators (Educational Mode) */}
+            {showRefLines && cbCfInfo.active && (
+              <g id="layer-cb-cf-indicators" className="pointer-events-none select-none">
+                <line
+                  x1={cbCfInfo.cb.x}
+                  y1={cbCfInfo.cb.yTop}
+                  x2={cbCfInfo.cb.x}
+                  y2={cbCfInfo.cb.yBottom}
+                  stroke="#4F46E5"
+                  strokeWidth={1.3 * strokeUnit}
+                  strokeDasharray="6,3"
+                  opacity="0.8"
                 />
-                <text
-                  x="0"
-                  y="0"
-                  fill="#FFFFFF"
-                  fontSize="3.3"
-                  fontWeight="bold"
-                  fontFamily="Vazirmatn"
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                >
-                  خط مرکزی جلو (CF)
-                </text>
-              </g>
+                <g transform={`translate(${cbCfInfo.cb.x}, ${cbCfInfo.cb.yTop - 14 * uiScale})`}>
+                  <rect
+                    x={-44 * uiScale}
+                    y={-8 * uiScale}
+                    width={88 * uiScale}
+                    height={16 * uiScale}
+                    rx={4 * uiScale}
+                    fill="#312E81"
+                  />
+                  <text
+                    x={0}
+                    y={0}
+                    fill="#FFFFFF"
+                    fontSize={8.5 * uiScale}
+                    fontWeight="bold"
+                    fontFamily="Vazirmatn"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                  >
+                    وسط پشت (CB)
+                  </text>
+                </g>
 
-              {/* CF Bottom Badge */}
-              <g transform={`translate(${cbCfInfo.cf.x}, ${cbCfInfo.cf.yBottom + 12})`}>
-                <rect
-                  x="-42"
-                  y="-6"
-                  width="84"
-                  height="12"
-                  rx="4"
-                  fill="#065F46"
-                  stroke="#10B981"
-                  strokeWidth="0.6"
+                <line
+                  x1={cbCfInfo.cf.x}
+                  y1={cbCfInfo.cf.yTop}
+                  x2={cbCfInfo.cf.x}
+                  y2={cbCfInfo.cf.yBottom}
+                  stroke="#059669"
+                  strokeWidth={1.3 * strokeUnit}
+                  strokeDasharray="6,3"
+                  opacity="0.8"
                 />
-                <text
-                  x="0"
-                  y="0"
-                  fill="#FFFFFF"
-                  fontSize="3.4"
-                  fontWeight="bold"
-                  fontFamily="Vazirmatn"
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                >
-                  خط مرکزی جلو (CF)
-                </text>
+                <g transform={`translate(${cbCfInfo.cf.x}, ${cbCfInfo.cf.yTop - 14 * uiScale})`}>
+                  <rect
+                    x={-44 * uiScale}
+                    y={-8 * uiScale}
+                    width={88 * uiScale}
+                    height={16 * uiScale}
+                    rx={4 * uiScale}
+                    fill="#065F46"
+                  />
+                  <text
+                    x={0}
+                    y={0}
+                    fill="#FFFFFF"
+                    fontSize={8.5 * uiScale}
+                    fontWeight="bold"
+                    fontFamily="Vazirmatn"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                  >
+                    وسط جلو (CF)
+                  </text>
+                </g>
               </g>
+            )}
+          </>
+        )}
+
+        {/* Seam Allowance Contours (Dashed crimson cut edge) */}
+        {Array.isArray(draftResult.seamAllowanceContours) &&
+          draftResult.seamAllowanceContours.length > 0 &&
+          (isCutReady || showAll || isFinalStep) && (
+            <g id="layer-seam-allowance">
+              {draftResult.seamAllowanceContours.map((cmd, idx) => (
+                <path
+                  key={`sa-${idx}`}
+                  d={cmd}
+                  stroke="#E11D48"
+                  strokeWidth={(isCutReady ? 1.3 : 0.9) * strokeUnit}
+                  strokeDasharray={`${5 * strokeUnit},${3.5 * strokeUnit}`}
+                  fill="none"
+                  opacity={isCutReady ? 0.95 : 0.65}
+                />
+              ))}
             </g>
+          )}
+
+        {/* Layer 2: Pattern Cut Contours */}
+        <g id="layer-pattern-cut-outline">
+          {draftResult.contours?.map((cmd, i) => {
+            const shouldRenderFull = isCutReady || showAll || isFinalStep;
+            return (
+              <path
+                key={i}
+                d={cmd}
+                stroke="#0F172A"
+                strokeWidth={(shouldRenderFull ? 1.7 : 0.95) * strokeUnit}
+                strokeDasharray={shouldRenderFull ? 'none' : '4,4'}
+                fill={
+                  isCutReady
+                    ? 'rgba(255, 255, 255, 0.72)'
+                    : shouldRenderFull
+                    ? 'rgba(248, 250, 252, 0.45)'
+                    : 'none'
+                }
+                opacity={shouldRenderFull ? 1 : 0.28}
+              />
+            );
+          })}
+        </g>
+
+        {/* Layer 6: Darts */}
+        {(isCutReady || showAll || isFinalStep || currentStepIndex >= Math.max(0, steps.length - 1)) && (
+          <g id="layer-darts" stroke="#2563EB" strokeWidth={1.0 * strokeUnit} fill="rgba(37, 99, 235, 0.06)">
+            {draftResult.darts?.map((dartPts, idx) => (
+              <polygon key={idx} points={dartPts.map((p) => `${p.x},${p.y}`).join(' ')} />
+            ))}
           </g>
         )}
 
-        {/* Layer 5: Panel Identification Badges (chips for pieces) */}
+        {/* Layer 7: Grainlines with Double Arrows */}
+        {(isCutReady || showAll || isFinalStep || !isStepActive) && (
+          <g id="layer-grainlines" stroke="#059669" strokeWidth={1.1 * strokeUnit}>
+            {(draftResult.grainlines && draftResult.grainlines.length > 0
+              ? draftResult.grainlines
+              : [
+                  {
+                    from: { x: effectiveBB.minX + effectiveBB.width / 2, y: effectiveBB.minY + 40 },
+                    to: { x: effectiveBB.minX + effectiveBB.width / 2, y: effectiveBB.maxY - 40 },
+                  },
+                ]
+            ).map((gl, idx) => {
+              const mx = (gl.from.x + gl.to.x) / 2;
+              const my = (gl.from.y + gl.to.y) / 2 + 24 * uiScale;
+              return (
+                <g key={`gl-${idx}`}>
+                  <line
+                    x1={gl.from.x}
+                    y1={gl.from.y}
+                    x2={gl.to.x}
+                    y2={gl.to.y}
+                    markerStart="url(#grainline-arrow)"
+                    markerEnd="url(#grainline-arrow)"
+                  />
+                  {isCutReady && (
+                    <text
+                      x={mx + 8 * uiScale}
+                      y={my}
+                      fill="#047857"
+                      stroke="none"
+                      fontFamily="Vazirmatn"
+                      fontSize={7.8 * uiScale}
+                      fontWeight="bold"
+                      className="pointer-events-none select-none"
+                    >
+                      راستای پارچه
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </g>
+        )}
+
+        {/* Layer 8: Tailoring Notches (Crisp T-Ticks + Triangles) */}
+        {(isCutReady || showAll || isFinalStep || !isStepActive) && (
+          <g id="layer-notches">
+            {draftResult.notches?.map((n, idx) => {
+              const angleDeg = n.angle ?? 0;
+              const notchPayload: InspectedItem = {
+                kind: 'NOTCH',
+                idx,
+                label: n.label || 'چرت موازنه دوخت',
+                xMm: n.x,
+                yMm: n.y,
+              };
+              const isInspected = activeInspected?.kind === 'NOTCH' && activeInspected.idx === idx;
+              const tickLen = 6.5 * strokeUnit;
+              const triHalf = 2.6 * strokeUnit;
+
+              return (
+                <g
+                  key={`notch-${idx}`}
+                  transform={`translate(${n.x}, ${n.y}) rotate(${angleDeg})`}
+                  className="cursor-pointer"
+                  onMouseEnter={() => setHoveredItem(notchPayload)}
+                  onMouseLeave={() =>
+                    setHoveredItem((cur) => (cur?.kind === 'NOTCH' && cur.idx === idx ? null : cur))
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPinnedItem(notchPayload);
+                  }}
+                >
+                  {/* T-tick stem + cross cap */}
+                  <line
+                    x1={0}
+                    y1={0}
+                    x2={tickLen}
+                    y2={0}
+                    stroke={isInspected ? '#7C3AED' : '#DC2626'}
+                    strokeWidth={1.3 * strokeUnit}
+                  />
+                  <line
+                    x1={tickLen}
+                    y1={-triHalf}
+                    x2={tickLen}
+                    y2={triHalf}
+                    stroke={isInspected ? '#7C3AED' : '#DC2626'}
+                    strokeWidth={1.2 * strokeUnit}
+                  />
+                  {/* Crisp seam triangle */}
+                  <polygon
+                    points={`0,${-triHalf * 0.75} ${tickLen * 0.6},0 0,${triHalf * 0.75}`}
+                    fill={isInspected ? '#7C3AED' : '#DC2626'}
+                    opacity="0.88"
+                  />
+                  <circle cx={0} cy={0} r={9 * uiScale} fill="transparent" />
+                </g>
+              );
+            })}
+          </g>
+        )}
+
+        {/* Layer 5: Clean Piece Title Badges */}
         {showPanelBadges && (
           <g id="layer-panel-identification-badges" className="pointer-events-none select-none">
             {panelBadges.map((badge) => {
-              const chipW = Math.max(68, badge.title.length * 2.8 + 24);
-              const chipH = badge.subtitle ? 14 : 9.5;
+              const chipW = Math.max(84 * uiScale, badge.title.length * 5.6 * uiScale + 22 * uiScale);
+              const chipH = (isCutReady ? 28 : 24) * uiScale;
 
               let themeBg = 'rgba(238, 242, 255, 0.94)';
               let themeBorder = '#6366F1';
-              let themeText = '#3730A3';
+              let themeText = '#312E81';
               let themeDot = '#4F46E5';
 
               if (badge.theme === 'emerald') {
                 themeBg = 'rgba(236, 253, 245, 0.94)';
                 themeBorder = '#10B981';
-                themeText = '#065F46';
+                themeText = '#064E3B';
                 themeDot = '#059669';
               } else if (badge.theme === 'purple') {
                 themeBg = 'rgba(245, 243, 255, 0.94)';
                 themeBorder = '#8B5CF6';
-                themeText = '#5B21B6';
+                themeText = '#4C1D95';
                 themeDot = '#7C3AED';
               }
 
@@ -1205,41 +1418,125 @@ export function StudioCanvas({
                     y={-chipH / 2}
                     width={chipW}
                     height={chipH}
-                    rx="4.5"
+                    rx={6 * uiScale}
                     fill={themeBg}
                     stroke={themeBorder}
-                    strokeWidth="0.8"
+                    strokeWidth={0.9 * strokeUnit}
                   />
                   <circle
-                    cx={-chipW / 2 + 6}
-                    cy={badge.subtitle ? -2.2 : 0}
-                    r="2.0"
+                    cx={-chipW / 2 + 10 * uiScale}
+                    cy={-4.5 * uiScale}
+                    r={2.5 * uiScale}
                     fill={themeDot}
                   />
                   <text
-                    x={2}
-                    y={badge.subtitle ? -2.2 : 0}
-                    fontSize="3.3"
+                    x={4 * uiScale}
+                    y={-4.5 * uiScale}
+                    fontSize={10 * uiScale}
                     fontWeight="bold"
                     fontFamily="Vazirmatn"
                     textAnchor="middle"
-                    dominantBaseline="middle"
+                    dominantBaseline="central"
                     fill={themeText}
                   >
                     {badge.title}
                   </text>
-                  {badge.subtitle && (
-                    <text
-                      x={0}
-                      y={3.8}
-                      fontSize="2.1"
-                      fontFamily="Vazirmatn"
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                      fill="#64748B"
-                    >
-                      {badge.subtitle}
-                    </text>
+                  <text
+                    x={0}
+                    y={6.5 * uiScale}
+                    fontSize={7.8 * uiScale}
+                    fontFamily="Vazirmatn"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#475569"
+                  >
+                    {badge.subtitle}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
+
+        {/* Layer 9: Educational Points & Collision-Checked Dynamic Typography Labels */}
+        {!isCutReady && showPointLabels && (
+          <g id="layer-labels-persian" fontFamily="Vazirmatn">
+            {renderedPoints.map((item) => {
+              const stepMeta = pointStepMap.get(item.id);
+              const pointPayload: InspectedItem = {
+                kind: 'POINT',
+                id: item.id,
+                label: item.label,
+                xMm: item.pt.x,
+                yMm: item.pt.y,
+                stepTitle: stepMeta?.titleFa,
+                values: stepMeta?.calculatedValues,
+              };
+              const isInspected =
+                activeInspected?.kind === 'POINT' && activeInspected.id === item.id;
+
+              return (
+                <g
+                  key={item.id}
+                  className="cursor-pointer"
+                  onMouseEnter={() => setHoveredItem(pointPayload)}
+                  onMouseLeave={() =>
+                    setHoveredItem((cur) =>
+                      cur?.kind === 'POINT' && cur.id === item.id ? null : cur
+                    )
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPinnedItem(pointPayload);
+                  }}
+                >
+                  {/* Dot */}
+                  <circle
+                    cx={item.pt.x}
+                    cy={item.pt.y}
+                    r={(isInspected ? 4.2 : item.isCurrent ? 3.5 : 2.3) * uiScale}
+                    fill={isInspected ? '#D97706' : item.isCurrent ? '#7C3AED' : '#475569'}
+                    stroke="#FFFFFF"
+                    strokeWidth={0.8 * strokeUnit}
+                  />
+                  {/* Generous invisible hit circle */}
+                  <circle cx={item.pt.x} cy={item.pt.y} r={9 * uiScale} fill="transparent" />
+
+                  {/* Collision-free Label Pill */}
+                  {item.placedPos && (
+                    <g className="pointer-events-none select-none">
+                      <rect
+                        x={item.placedPos.x}
+                        y={item.placedPos.y}
+                        width={item.badgeW}
+                        height={item.badgeH}
+                        rx={3.5 * uiScale}
+                        fill={
+                          isInspected
+                            ? 'rgba(254, 243, 199, 0.96)'
+                            : item.isCurrent
+                            ? 'rgba(243, 232, 255, 0.96)'
+                            : 'rgba(255, 255, 255, 0.92)'
+                        }
+                        stroke={
+                          isInspected ? '#F59E0B' : item.isCurrent ? '#A855F7' : '#CBD5E1'
+                        }
+                        strokeWidth={0.7 * strokeUnit}
+                      />
+                      <text
+                        x={item.placedPos.x + item.badgeW / 2}
+                        y={item.placedPos.y + item.badgeH / 2}
+                        fontSize={labelFontSize}
+                        fontWeight={item.isCurrent || isInspected ? 'bold' : 'normal'}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={
+                          isInspected ? '#92400E' : item.isCurrent ? '#6B21A8' : '#1E293B'
+                        }
+                      >
+                        {item.label}
+                      </text>
+                    </g>
                   )}
                 </g>
               );
@@ -1247,142 +1544,23 @@ export function StudioCanvas({
           </g>
         )}
 
-        {/* Layer 6: Darts */}
-        <g id="layer-darts" stroke="#2563EB" strokeWidth="0.8" fill="rgba(37, 99, 235, 0.05)">
-          {draftResult.darts?.map((dartPts, idx) => (
-            <polygon key={idx} points={dartPts.map((p) => `${p.x},${p.y}`).join(' ')} />
-          ))}
-        </g>
-
-        {/* Layer 7: Grainlines */}
-        {(showAll || isFinalStep || !isStepActive) && (
-          <g id="layer-grainlines" stroke="#059669" strokeWidth="0.8">
-            {draftResult.grainlines ? (
-              draftResult.grainlines.map((gl, idx) => (
-                <line
-                  key={idx}
-                  x1={gl.from.x}
-                  y1={gl.from.y}
-                  x2={gl.to.x}
-                  y2={gl.to.y}
-                  markerStart="url(#grainline-arrow)"
-                  markerEnd="url(#grainline-arrow)"
+        {/* Layer 10: Active Step Pulse Highlight (Educational Mode) */}
+        {!isCutReady &&
+          activeElements.map((elId) => {
+            const pt = points[elId];
+            if (!pt) return null;
+            return (
+              <g key={`pulse-${elId}`} className="animate-pulse pointer-events-none">
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={8.5 * uiScale}
+                  fill="#8B5CF6"
+                  fillOpacity="0.28"
                 />
-              ))
-            ) : (
-              <line
-                x1={effectiveBB.minX + effectiveBB.width / 2}
-                y1={effectiveBB.minY + 40}
-                x2={effectiveBB.minX + effectiveBB.width / 2}
-                y2={effectiveBB.minY + effectiveBB.height - 40}
-                markerStart="url(#grainline-arrow)"
-                markerEnd="url(#grainline-arrow)"
-              />
-            )}
-          </g>
-        )}
-
-        {/* Layer 8: Notches */}
-        {(showAll || isFinalStep || !isStepActive) && (
-          <g id="layer-notches" stroke="#DC2626" strokeWidth="1.0">
-            {draftResult.notches?.map((n, idx) => (
-              <circle key={idx} cx={n.x} cy={n.y} r="2" fill="#DC2626" />
-            ))}
-          </g>
-        )}
-
-        {/* Layer 9: Points and Clean Persian Dimension Badges */}
-        {showPointLabels && (
-          <g id="layer-labels-persian" fontFamily="Vazirmatn">
-            {Object.entries(points).map(([id, pt]) => {
-              // Progressive visibility: in step mode, hide points from future steps
-              if (isStepActive && !isFinalStep) {
-                if (visibleElementSet.size > 0 && !visibleElementSet.has(id)) {
-                  return null;
-                }
-              }
-
-              const isCurrent = isStepActive && currentStepElementSet.has(id);
-              const labelText = resolvePointLabel(id, pt.label);
-
-              // Smart offset calculations to prevent overlapping
-              const isNearRight = pt.x > effectiveBB.minX + effectiveBB.width * 0.72;
-              const isNearBottom = pt.y > effectiveBB.minY + effectiveBB.height * 0.85;
-              const isNearTop = pt.y < effectiveBB.minY + 30;
-
-              const badgeWidth = Math.max(14, labelText.length * 2.3 + 4);
-              const badgeHeight = 4.8;
-              const badgeX = isNearRight ? pt.x - badgeWidth - 3 : pt.x + 3;
-              const badgeY = isNearBottom
-                ? pt.y - badgeHeight - 2
-                : isNearTop
-                ? pt.y + 3
-                : pt.y - badgeHeight / 2;
-
-              return (
-                <g key={id}>
-                  {/* Point Circle */}
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isCurrent ? 2.4 : 1.3}
-                    fill={isCurrent ? '#7C3AED' : '#64748B'}
-                  />
-
-                  {/* Clean Background Badge */}
-                  <rect
-                    x={badgeX}
-                    y={badgeY}
-                    width={badgeWidth}
-                    height={badgeHeight}
-                    rx="1.2"
-                    fill={isCurrent ? 'rgba(243, 232, 255, 0.95)' : 'rgba(255, 255, 255, 0.92)'}
-                    stroke={isCurrent ? '#C084FC' : '#E2E8F0'}
-                    strokeWidth="0.4"
-                  />
-
-                  {/* Persian Label Text */}
-                  <text
-                    x={badgeX + badgeWidth / 2}
-                    y={badgeY + 3.4}
-                    fontSize="3.1"
-                    fontWeight={isCurrent ? 'bold' : 'normal'}
-                    textAnchor="middle"
-                    fill={isCurrent ? '#6B21A8' : '#334155'}
-                    className="select-none"
-                  >
-                    {labelText}
-                  </text>
-                </g>
-              );
-            })}
-          </g>
-        )}
-
-        {/* Layer 10: Active Elements Pulse Highlight */}
-        {activeElements.map((elId) => {
-          const pt = points[elId];
-          if (!pt) return null;
-          const labelText = resolvePointLabel(elId, pt.label);
-          return (
-            <g key={`pulse-${elId}`} className="animate-pulse">
-              <circle cx={pt.x} cy={pt.y} r="7" fill="#8B5CF6" fillOpacity="0.35" />
-              <circle cx={pt.x} cy={pt.y} r="3" fill="#7C3AED" />
-              <text
-                x={pt.x}
-                y={pt.y - 8}
-                fontFamily="Vazirmatn"
-                fontSize="4.2"
-                fontWeight="bold"
-                fill="#7C3AED"
-                textAnchor="middle"
-                className="select-none"
-              >
-                {labelText}
-              </text>
-            </g>
-          );
-        })}
+              </g>
+            );
+          })}
       </svg>
     </div>
   );

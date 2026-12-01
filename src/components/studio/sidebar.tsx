@@ -1,14 +1,25 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   BlockType,
   DraftingMethod,
   FitPreference,
-  ShoulderSlope,
+  PatternGeometry,
   PostureAdjustments,
+  ShoulderSlope,
 } from '@/types/drafting';
-import { toPersianDigits } from '@/lib/format';
+import { calculateA4Tiling, computePatternBounds } from '@/lib/drafting';
+import { toPersianDigits, toLatinDigits } from '@/lib/format';
+import {
+  FIT_OPTIONS,
+  IRANIAN_SIZE_PRESETS,
+  IranianSizePreset,
+  METHOD_OPTIONS,
+  SEAM_ALLOWANCE_OPTIONS,
+  SeamAllowanceValue,
+  StudioMode,
+} from './constants';
 import {
   FileDown,
   Layers,
@@ -17,373 +28,521 @@ import {
   Sliders,
   CheckCircle2,
   Download,
-  Sparkles,
+  Scissors,
+  Ruler,
+  UserCheck,
+  Grid3X3,
+  Loader2,
+  SplitSquareHorizontal,
 } from 'lucide-react';
 
 export interface StudioSidebarProps {
   blockType: BlockType;
-  setBlockType: (b: BlockType) => void;
+  studioMode: StudioMode;
   method: DraftingMethod;
   setMethod: (m: DraftingMethod) => void;
   fitPreference: FitPreference;
   setFitPreference: (f: FitPreference) => void;
+  seamAllowanceCm: SeamAllowanceValue;
+  setSeamAllowanceCm: (sa: SeamAllowanceValue) => void;
+  separatePieces: boolean;
+  setSeparatePieces: (val: boolean) => void;
   posture: PostureAdjustments;
   setPosture: React.Dispatch<React.SetStateAction<PostureAdjustments>>;
   measurements: Record<string, number>;
   onMeasurementChange: (key: string, val: number) => void;
+  selectedSizePreset: string | null;
+  onApplySizePreset: (preset: IranianSizePreset) => void;
+  draftResult: PatternGeometry;
+  showA4Tiling: boolean;
+  onToggleA4Tiling: () => void;
   onExport: (format: 'A4_PDF' | 'A0_PDF' | 'SVG' | 'DXF') => Promise<void>;
   isExporting?: boolean;
 }
 
-const DEFAULT_FALLBACKS: Record<string, number> = {
-  sleeveLength: 58.0,
-  armCirc: 27.5,
-  wristCirc: 16.0,
-  bust: 88.0,
-  waist: 70.0,
-  hip: 94.0,
-  hipDepth: 20.0,
-  skirtLength: 65.0,
-  backLength: 41.0,
-  frontLength: 43.5,
-  acrossBack: 34.5,
-  acrossFront: 32.0,
-  neck: 36.0,
-  shoulder: 12.5,
-  bustHeight: 26.5,
-  bustSpan: 18.5,
-  trouserLength: 102.0,
-  crotchDepth: 26.0,
-  kneeWidth: 22.0,
-  hemWidth: 20.0,
-};
+interface MeasurementFieldConfig {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  fallback: number;
+}
+
+function MeasurementSliderInput({
+  item,
+  value,
+  onChange,
+}: {
+  item: MeasurementFieldConfig;
+  value: number;
+  onChange: (key: string, val: number) => void;
+}) {
+  const [inputText, setInputText] = useState<string>(String(value));
+  const [isFocused, setIsFocused] = useState(false);
+
+  useEffect(() => {
+    if (!isFocused) {
+      setInputText(String(value));
+    }
+  }, [value, isFocused]);
+
+  const handleNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = toLatinDigits(e.target.value);
+    setInputText(raw);
+    const parsed = parseFloat(raw);
+    if (Number.isFinite(parsed) && parsed >= item.min && parsed <= item.max) {
+      onChange(item.key, Number(parsed.toFixed(1)));
+    }
+  };
+
+  const handleBlur = () => {
+    setIsFocused(false);
+    const parsed = parseFloat(toLatinDigits(inputText));
+    if (!Number.isFinite(parsed)) {
+      setInputText(String(value));
+      return;
+    }
+    const clamped = Math.min(item.max, Math.max(item.min, Number(parsed.toFixed(1))));
+    onChange(item.key, clamped);
+    setInputText(String(clamped));
+  };
+
+  return (
+    <div className="bg-muted/30 border rounded-xl p-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+        <span className="text-foreground">{item.label}</span>
+        <div className="flex items-center gap-1 shrink-0">
+          <input
+            type="number"
+            step="0.5"
+            min={item.min}
+            max={item.max}
+            dir="ltr"
+            aria-label={item.label}
+            value={inputText}
+            onFocus={() => setIsFocused(true)}
+            onChange={handleNumberChange}
+            onBlur={handleBlur}
+            className="w-16 h-7 rounded-lg border bg-background px-1.5 text-center font-mono text-xs font-bold text-primary focus:outline-none focus:ring-2 focus:ring-primary/40"
+          />
+          <span className="text-[10px] font-mono text-muted-foreground">cm</span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onChange(item.key, Math.max(item.min, Number((value - 0.5).toFixed(1))))}
+          className="h-7 w-7 flex items-center justify-center rounded-lg border bg-background hover:bg-muted font-bold text-xs shrink-0"
+          title="کاهش نیم سانتی‌متر"
+        >
+          -
+        </button>
+        <input
+          type="range"
+          min={item.min}
+          max={item.max}
+          step={0.5}
+          value={value}
+          onChange={(e) => onChange(item.key, parseFloat(e.target.value))}
+          className="flex-1 accent-primary cursor-pointer"
+        />
+        <button
+          type="button"
+          onClick={() => onChange(item.key, Math.min(item.max, Number((value + 0.5).toFixed(1))))}
+          className="h-7 w-7 flex items-center justify-center rounded-lg border bg-background hover:bg-muted font-bold text-xs shrink-0"
+          title="افزایش نیم سانتی‌متر"
+        >
+          +
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function StudioSidebar({
   blockType,
-  setBlockType,
+  studioMode,
   method,
   setMethod,
   fitPreference,
   setFitPreference,
+  seamAllowanceCm,
+  setSeamAllowanceCm,
+  separatePieces,
+  setSeparatePieces,
   posture,
   setPosture,
   measurements,
   onMeasurementChange,
+  selectedSizePreset,
+  onApplySizePreset,
+  draftResult,
+  showA4Tiling,
+  onToggleA4Tiling,
   onExport,
   isExporting = false,
 }: StudioSidebarProps) {
-  const [activeTab, setActiveTab] = useState<'BLOCKS' | 'MEASUREMENTS' | 'POSTURE' | 'EXPORT'>('BLOCKS');
+  const [activeTab, setActiveTab] = useState<'CUT_SETTINGS' | 'MEASUREMENTS' | 'POSTURE' | 'EXPORT'>(
+    'CUT_SETTINGS'
+  );
 
-  const blockOptions: { id: BlockType; label: string; desc: string }[] = [
-    { id: 'SKIRT', label: 'دامن پایه', desc: 'مدلسازی دامن فون، راسته و چاک‌دار' },
-    { id: 'BODICE', label: 'بالاتنه پیشرفته', desc: 'بالاتنه با پنس‌های سرشانه و کمر' },
-    { id: 'SLEEVE', label: 'آستین استاندارد', desc: 'آستین هماهنگ با دور حلقه بالاتنه' },
-    { id: 'TROUSER', label: 'شلوار کلاسیک', desc: 'شلوار با خط اتو و فاق متناسب' },
-  ];
-
-  const methodOptions: { id: DraftingMethod; label: string; desc: string }[] = [
-    { id: 'MULLER', label: 'مولر آلمان', desc: 'دقیق‌ترین متد برای اندام ایرانی و ساسون‌ها' },
-    { id: 'METRIC', label: 'متریک (الدریچ)', desc: 'تقسیم متوازن و ساده پانل‌های جلو و پشت' },
-    { id: 'GRLAWEIN', label: 'گرلاوین', desc: 'متد بومی‌سازی شده خیاطی با محاسبات سریع' },
-  ];
-
-  const fitOptions: {
-    id: FitPreference;
-    label: string;
-    sublabel: string;
-    easeCm: string;
-    bars: number;
-    desc: string;
-  }[] = [
-    {
-      id: 'TIGHT',
-      label: 'جذب',
-      sublabel: 'بدن‌نما و چسبان',
-      easeCm: '۰ تا ۱.۵ cm',
-      bars: 1,
-      desc: 'حداقل آزادی برای پارچه‌های کشی یا لباس‌های اندامی',
-    },
-    {
-      id: 'CLASSIC',
-      label: 'کلاسیک',
-      sublabel: 'استاندارد اداری و رسمی',
-      easeCm: '۲ تا ۴ cm',
-      bars: 2,
-      desc: 'آزادی نرمال و متعادل برای پوشاک روزمره و مانتو',
-    },
-    {
-      id: 'LOOSE',
-      label: 'آزاد',
-      sublabel: 'راحت و گشاد',
-      easeCm: '۵ تا ۸ cm',
-      bars: 3,
-      desc: 'حداکثر آزادی برای لباس‌های راحت، پالتو و مدل‌های آزاد',
-    },
-  ];
-
-  // Relevant measurements to show depending on block type
-  const getRelevantKeys = () => {
+  // Relevant measurements depending on block type
+  const relevantFields: MeasurementFieldConfig[] = useMemo(() => {
     switch (blockType) {
       case 'SKIRT':
         return [
-          { key: 'waist', label: 'دور کمر', min: 45, max: 140 },
-          { key: 'hip', label: 'دور باسن بزرگ', min: 60, max: 170 },
-          { key: 'hipDepth', label: 'بلندی باسن', min: 15, max: 28 },
-          { key: 'skirtLength', label: 'قد دامن دلخواه', min: 30, max: 120 },
+          { key: 'waist', label: 'دور کمر', min: 45, max: 140, fallback: 70 },
+          { key: 'hip', label: 'دور باسن بزرگ', min: 60, max: 170, fallback: 94 },
+          { key: 'hipDepth', label: 'بلندی باسن', min: 15, max: 28, fallback: 20 },
+          { key: 'skirtLength', label: 'قد دامن دلخواه', min: 30, max: 120, fallback: 65 },
         ];
       case 'BODICE':
         return [
-          { key: 'bust', label: 'دور سینه', min: 60, max: 160 },
-          { key: 'waist', label: 'دور کمر', min: 45, max: 140 },
-          { key: 'hip', label: 'دور باسن', min: 60, max: 170 },
-          { key: 'backLength', label: 'قد بالاتنه پشت', min: 30, max: 55 },
-          { key: 'frontLength', label: 'قد بالاتنه جلو', min: 30, max: 60 },
-          { key: 'acrossBack', label: 'کارور پشت', min: 25, max: 50 },
-          { key: 'acrossFront', label: 'کارور جلو', min: 25, max: 50 },
-          { key: 'neck', label: 'دور طوق گردن', min: 25, max: 55 },
-          { key: 'shoulder', label: 'طول سرشانه', min: 8, max: 20 },
-          { key: 'bustHeight', label: 'بلندی سینه', min: 18, max: 40 },
-          { key: 'bustSpan', label: 'فاصله سینه', min: 12, max: 30 },
+          { key: 'bust', label: 'دور سینه', min: 60, max: 160, fallback: 88 },
+          { key: 'waist', label: 'دور کمر', min: 45, max: 140, fallback: 70 },
+          { key: 'hip', label: 'دور باسن', min: 60, max: 170, fallback: 94 },
+          { key: 'backLength', label: 'قد بالاتنه پشت', min: 30, max: 55, fallback: 41 },
+          { key: 'frontLength', label: 'قد بالاتنه جلو', min: 30, max: 60, fallback: 43.5 },
+          { key: 'acrossBack', label: 'کارور پشت', min: 25, max: 50, fallback: 34.5 },
+          { key: 'acrossFront', label: 'کارور جلو', min: 25, max: 50, fallback: 32 },
+          { key: 'neck', label: 'دور طوق گردن', min: 25, max: 55, fallback: 36 },
+          { key: 'shoulder', label: 'طول سرشانه', min: 8, max: 20, fallback: 12.5 },
+          { key: 'bustHeight', label: 'بلندی سینه', min: 18, max: 40, fallback: 26.5 },
+          { key: 'bustSpan', label: 'فاصله سینه', min: 12, max: 30, fallback: 18.5 },
         ];
       case 'SLEEVE':
         return [
-          { key: 'sleeveLength', label: 'قد آستین (سرشانه تا مچ)', min: 35, max: 80 },
-          { key: 'armCirc', label: 'دور بازو (برجسته‌ترین قسمت)', min: 18, max: 55 },
-          { key: 'wristCirc', label: 'دور مچ دست', min: 12, max: 32 },
-          { key: 'bust', label: 'دور سینه مبنای حلقه', min: 60, max: 160 },
+          { key: 'sleeveLength', label: 'قد آستین (سرشانه تا مچ)', min: 35, max: 80, fallback: 58 },
+          { key: 'armCirc', label: 'دور بازو (برجسته‌ترین قسمت)', min: 18, max: 55, fallback: 27.5 },
+          { key: 'wristCirc', label: 'دور مچ دست', min: 12, max: 32, fallback: 16 },
+          { key: 'bust', label: 'دور سینه مبنای حلقه', min: 60, max: 160, fallback: 88 },
         ];
       case 'TROUSER':
         return [
-          { key: 'waist', label: 'دور کمر', min: 45, max: 140 },
-          { key: 'hip', label: 'دور باسن', min: 60, max: 170 },
-          { key: 'trouserLength', label: 'قد شلوار از پهلو', min: 70, max: 130 },
-          { key: 'crotchDepth', label: 'بلندی فاق', min: 18, max: 38 },
-          { key: 'kneeWidth', label: 'عرض دمپای زانو', min: 18, max: 35 },
-          { key: 'hemWidth', label: 'عرض دمپای مچ', min: 16, max: 32 },
+          { key: 'waist', label: 'دور کمر', min: 45, max: 140, fallback: 70 },
+          { key: 'hip', label: 'دور باسن', min: 60, max: 170, fallback: 94 },
+          { key: 'trouserLength', label: 'قد شلوار از پهلو', min: 70, max: 130, fallback: 102 },
+          { key: 'crotchDepth', label: 'بلندی فاق', min: 18, max: 38, fallback: 26 },
+          { key: 'kneeWidth', label: 'عرض زانو', min: 18, max: 35, fallback: 22 },
+          { key: 'hemWidth', label: 'عرض دمپا', min: 16, max: 32, fallback: 20 },
         ];
     }
-  };
+  }, [blockType]);
+
+  // Live A4 page count & outer bounds via calculateA4Tiling
+  const exportMetrics = useMemo(() => {
+    const bounds = computePatternBounds(draftResult);
+    const tiling = calculateA4Tiling(bounds.width, bounds.height);
+    return {
+      widthCm: (bounds.width / 10).toFixed(1),
+      heightCm: (bounds.height / 10).toFixed(1),
+      tiling,
+    };
+  }, [draftResult]);
+
+  const activePresetObj = IRANIAN_SIZE_PRESETS.find((p) => p.size === selectedSizePreset);
+  const isCutReady = studioMode === 'CUT_READY';
+  const effectiveSeparate = isCutReady ? true : separatePieces;
 
   return (
-    <div className="w-full lg:w-96 rounded-2xl border bg-card p-5 shadow-sm space-y-4">
-      {/* Instant Fit Preference Selector (Always Visible) */}
-      <div className="bg-muted/40 border rounded-2xl p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
-            <Sliders className="h-3.5 w-3.5 text-primary" />
-            <span>میزان آزادی و فیت الگو</span>
-          </label>
-          <span className="text-[11px] font-bold text-primary">
-            {fitPreference === 'TIGHT'
-              ? '۰ تا ۱.۵ cm (جذب)'
-              : fitPreference === 'CLASSIC'
-              ? '۲ تا ۴ cm (کلاسیک)'
-              : '۵ تا ۸ cm (آزاد)'}
-          </span>
-        </div>
-
-        {/* 3 Fit Options with Visual Ease Meters */}
-        <div className="grid grid-cols-3 gap-2">
-          {fitOptions.map((f) => {
-            const isSelected = fitPreference === f.id;
-            return (
-              <button
-                type="button"
-                key={f.id}
-                onClick={() => setFitPreference(f.id)}
-                className={`flex flex-col items-center justify-between p-2 rounded-xl border text-center transition-all ${
-                  isSelected
-                    ? 'bg-primary text-primary-foreground border-primary shadow-sm scale-[1.02]'
-                    : 'bg-background hover:bg-muted text-foreground'
-                }`}
-                title={f.desc}
-              >
-                <div className="flex items-center gap-1">
-                  <span className="text-xs font-black">{f.label}</span>
-                  {/* Ease Level Indicators */}
-                  <span className="flex items-center gap-0.5">
-                    {[1, 2, 3].map((dot) => (
-                      <span
-                        key={dot}
-                        className={`inline-block h-1.5 w-1.5 rounded-full ${
-                          dot <= f.bars
-                            ? isSelected
-                              ? 'bg-primary-foreground'
-                              : 'bg-primary'
-                            : isSelected
-                            ? 'bg-primary-foreground/30'
-                            : 'bg-muted-foreground/30'
-                        }`}
-                      />
-                    ))}
-                  </span>
-                </div>
-                <span
-                  className={`text-[10px] mt-1 font-mono ${
-                    isSelected ? 'text-primary-foreground/90' : 'text-muted-foreground'
-                  }`}
-                >
-                  {toPersianDigits(f.easeCm)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Tab Selectors */}
-      <div className="grid grid-cols-4 gap-1 bg-muted/60 p-1 rounded-xl text-xs font-bold text-center">
+    <aside className="w-full lg:w-[400px] shrink-0 rounded-2xl border bg-card p-4 sm:p-5 shadow-sm space-y-4">
+      {/* 4 Clean Tabs */}
+      <div className="grid grid-cols-4 gap-1 bg-muted/60 p-1 rounded-xl text-[11px] font-bold text-center">
         <button
           type="button"
-          onClick={() => setActiveTab('BLOCKS')}
-          className={`py-1.5 rounded-lg transition-colors ${
-            activeTab === 'BLOCKS' ? 'bg-background shadow-sm text-primary' : 'text-muted-foreground'
+          onClick={() => setActiveTab('CUT_SETTINGS')}
+          className={`py-2 px-1 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
+            activeTab === 'CUT_SETTINGS'
+              ? 'bg-background shadow-sm text-primary'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          الگو و متد
+          <Scissors className="h-3.5 w-3.5" />
+          <span className="leading-tight">متد و برش</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('MEASUREMENTS')}
-          className={`py-1.5 rounded-lg transition-colors ${
-            activeTab === 'MEASUREMENTS' ? 'bg-background shadow-sm text-primary' : 'text-muted-foreground'
+          className={`py-2 px-1 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
+            activeTab === 'MEASUREMENTS'
+              ? 'bg-background shadow-sm text-primary'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          اندازه‌ها
+          <Ruler className="h-3.5 w-3.5" />
+          <span className="leading-tight">اندازه‌ها</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('POSTURE')}
-          className={`py-1.5 rounded-lg transition-colors ${
-            activeTab === 'POSTURE' ? 'bg-background shadow-sm text-primary' : 'text-muted-foreground'
+          className={`py-2 px-1 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
+            activeTab === 'POSTURE'
+              ? 'bg-background shadow-sm text-primary'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          عیوب اندام
+          <UserCheck className="h-3.5 w-3.5" />
+          <span className="leading-tight">عیوب اندام</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('EXPORT')}
-          className={`py-1.5 rounded-lg transition-colors ${
-            activeTab === 'EXPORT' ? 'bg-background shadow-sm text-primary' : 'text-muted-foreground'
+          className={`py-2 px-1 rounded-lg transition-all flex flex-col items-center justify-center gap-1 relative ${
+            activeTab === 'EXPORT'
+              ? 'bg-background shadow-sm text-primary'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          خروجی
+          <Printer className="h-3.5 w-3.5" />
+          <span className="leading-tight">خروجی ۱:۱</span>
         </button>
       </div>
 
-      {/* Tab 1: Blocks & Methods */}
-      {activeTab === 'BLOCKS' && (
+      {/* Tab 1: متد و تنظیمات برش (Method, Fit, Seam Allowance, Separate Pieces) */}
+      {activeTab === 'CUT_SETTINGS' && (
         <div className="space-y-4">
+          {/* Drafting Method */}
           <div className="space-y-2">
-            <label className="text-xs font-bold text-foreground">نوع پایه الگو (Base Block)</label>
-            <div className="grid grid-cols-2 gap-2">
-              {blockOptions.map((b) => (
-                <button
-                  type="button"
-                  key={b.id}
-                  onClick={() => setBlockType(b.id)}
-                  className={`p-3 rounded-xl border text-right transition-all ${
-                    blockType === b.id
-                      ? 'bg-primary/10 border-primary text-foreground'
-                      : 'bg-background hover:bg-muted text-muted-foreground'
-                  }`}
-                >
-                  <p className="text-xs font-bold text-foreground">{b.label}</p>
-                  <p className="text-[10px] text-muted-foreground mt-0.5 line-clamp-1">{b.desc}</p>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2 pt-2">
-            <label className="text-xs font-bold text-foreground">متد رسم الگو (Drafting Method)</label>
-            <div className="space-y-2">
-              {methodOptions.map((m) => (
+            <label className="text-xs font-bold text-foreground block">
+              متد رسم الگو (Drafting Method)
+            </label>
+            <div className="space-y-1.5">
+              {METHOD_OPTIONS.map((m) => (
                 <button
                   type="button"
                   key={m.id}
                   onClick={() => setMethod(m.id)}
                   className={`w-full p-2.5 rounded-xl border text-right transition-all flex items-center justify-between ${
                     method === m.id
-                      ? 'bg-primary/10 border-primary text-foreground'
+                      ? 'bg-primary/10 border-primary text-foreground shadow-sm'
                       : 'bg-background hover:bg-muted text-muted-foreground'
                   }`}
                 >
                   <div>
                     <span className="text-xs font-bold text-foreground">{m.label}</span>
-                    <span className="text-[11px] text-muted-foreground block">{m.desc}</span>
+                    <span className="text-[11px] text-muted-foreground block mt-0.5">{m.desc}</span>
                   </div>
                   {method === m.id && <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />}
                 </button>
               ))}
             </div>
           </div>
+
+          {/* Fit Preference */}
+          <div className="space-y-2 pt-2 border-t">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                <Sliders className="h-3.5 w-3.5 text-primary" />
+                <span>میزان آزادی و تن‌خور</span>
+              </label>
+              <span className="text-[11px] font-bold text-primary">
+                {FIT_OPTIONS.find((f) => f.id === fitPreference)?.label}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {FIT_OPTIONS.map((f) => {
+                const isSelected = fitPreference === f.id;
+                return (
+                  <button
+                    type="button"
+                    key={f.id}
+                    onClick={() => setFitPreference(f.id)}
+                    className={`flex flex-col items-center justify-between p-2 rounded-xl border text-center transition-all ${
+                      isSelected
+                        ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                        : 'bg-background hover:bg-muted text-foreground'
+                    }`}
+                    title={f.desc}
+                  >
+                    <div className="flex items-center gap-1">
+                      <span className="text-xs font-black">{f.label}</span>
+                      <span className="flex items-center gap-0.5">
+                        {[1, 2, 3].map((dot) => (
+                          <span
+                            key={dot}
+                            className={`inline-block h-1.5 w-1.5 rounded-full ${
+                              dot <= f.bars
+                                ? isSelected
+                                  ? 'bg-primary-foreground'
+                                  : 'bg-primary'
+                                : isSelected
+                                ? 'bg-primary-foreground/30'
+                                : 'bg-muted-foreground/30'
+                            }`}
+                          />
+                        ))}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-[10px] mt-1 font-mono ${
+                        isSelected ? 'text-primary-foreground/90' : 'text-muted-foreground'
+                      }`}
+                    >
+                      {f.easeCm}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Seam Allowance Selector */}
+          <div className="space-y-2 pt-2 border-t">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-foreground">
+                زاپاس دوخت (حق درز)
+              </label>
+              <span className="text-[11px] font-mono font-bold text-rose-600 dark:text-rose-400">
+                {seamAllowanceCm > 0 ? `${toPersianDigits(seamAllowanceCm)} cm` : 'بدون زاپاس'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {SEAM_ALLOWANCE_OPTIONS.map((sa) => {
+                const isSelected = seamAllowanceCm === sa.value;
+                return (
+                  <button
+                    type="button"
+                    key={sa.value}
+                    onClick={() => setSeamAllowanceCm(sa.value)}
+                    className={`py-2 px-1.5 rounded-xl border text-center transition-all ${
+                      isSelected
+                        ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                        : 'bg-background hover:bg-muted text-foreground'
+                    }`}
+                  >
+                    <span className="block text-[11px] font-bold">{sa.shortLabel}</span>
+                    <span
+                      className={`block text-[9px] mt-0.5 ${
+                        isSelected ? 'text-rose-100' : 'text-muted-foreground'
+                      }`}
+                    >
+                      {sa.value === 0 ? 'خالص' : 'زاپاس'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Separate Pieces Toggle */}
+          <div className="pt-2 border-t">
+            <button
+              type="button"
+              onClick={() => {
+                if (!isCutReady) {
+                  setSeparatePieces(!separatePieces);
+                }
+              }}
+              aria-pressed={effectiveSeparate}
+              className={`w-full flex items-center justify-between p-3 rounded-xl border text-right transition-colors ${
+                effectiveSeparate
+                  ? 'bg-primary/5 border-primary/40'
+                  : 'bg-background hover:bg-muted'
+              } ${isCutReady ? 'cursor-default opacity-90' : 'cursor-pointer'}`}
+            >
+              <div className="flex items-start gap-2.5">
+                <SplitSquareHorizontal className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+                <div>
+                  <span className="text-xs font-bold text-foreground block">
+                    جداسازی قطعات الگو (پیش و پشت)
+                  </span>
+                  <span className="text-[11px] text-muted-foreground block mt-0.5">
+                    {isCutReady
+                      ? 'در حالت آماده برش قطعات به‌صورت خودکار مجزا می‌شوند'
+                      : 'فاصله‌گذاری قطعات برای جلوگیری از تداخل خطوط پهلو'}
+                  </span>
+                </div>
+              </div>
+              <span
+                className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                  effectiveSeparate ? 'bg-primary justify-end' : 'bg-muted-foreground/30 justify-start'
+                }`}
+              >
+                <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
+              </span>
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Tab 2: Measurements */}
+      {/* Tab 2: اندازه‌ها (Iranian Size Presets + Direct Numeric Inputs + Sliders) */}
       {activeTab === 'MEASUREMENTS' && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between border-b pb-2">
-            <span className="text-xs font-bold text-foreground">اندازه‌های فعال (cm)</span>
-            <span className="text-[11px] text-muted-foreground">محاسبه آنی هندسه الگو</span>
+          {/* 1-Click Iranian Standard Size Presets */}
+          <div className="bg-primary/5 border border-primary/20 rounded-xl p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-foreground">سایز استاندارد ایرانی (۱-کلیک)</span>
+              {activePresetObj ? (
+                <span className="text-[10px] font-bold text-primary">
+                  سایز {activePresetObj.labelFa}
+                </span>
+              ) : (
+                <span className="text-[10px] text-muted-foreground">اندازه سفارشی</span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {IRANIAN_SIZE_PRESETS.map((preset) => {
+                const isSelected = selectedSizePreset === preset.size;
+                return (
+                  <button
+                    key={preset.size}
+                    type="button"
+                    onClick={() => onApplySizePreset(preset)}
+                    title={preset.summaryFa}
+                    className={`py-1.5 rounded-lg border text-xs font-bold transition-all ${
+                      isSelected
+                        ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                        : 'bg-background hover:bg-muted text-foreground'
+                    }`}
+                  >
+                    {preset.labelFa}
+                  </button>
+                );
+              })}
+            </div>
+            {activePresetObj && (
+              <p className="text-[10px] text-muted-foreground text-center">
+                {activePresetObj.summaryFa} (سانتی‌متر)
+              </p>
+            )}
           </div>
 
-          <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
-            {getRelevantKeys().map((item) => {
-              const fallback = DEFAULT_FALLBACKS[item.key] ?? 50;
-              const val = measurements[item.key] ?? fallback;
+          <div className="flex items-center justify-between border-b pb-1.5">
+            <span className="text-xs font-bold text-foreground">اندازه‌های فعال الگو (cm)</span>
+            <span className="text-[11px] text-muted-foreground">تایپ مستقیم یا اسلایدر</span>
+          </div>
+
+          <div className="space-y-2 max-h-[380px] overflow-y-auto pl-1">
+            {relevantFields.map((item) => {
+              const val = measurements[item.key] ?? item.fallback;
               return (
-                <div key={item.key} className="bg-muted/30 border rounded-xl p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-semibold">
-                    <span>{item.label}</span>
-                    <span className="font-mono text-primary font-bold">{toPersianDigits(val)} cm</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onMeasurementChange(item.key, Math.max(item.min, val - 0.5))}
-                      className="px-2.5 py-1 rounded-lg border bg-background hover:bg-muted font-bold text-xs"
-                      title="کاهش نیم سانتی‌متر"
-                    >
-                      -
-                    </button>
-                    <input
-                      type="range"
-                      min={item.min}
-                      max={item.max}
-                      step={0.5}
-                      value={val}
-                      onChange={(e) => onMeasurementChange(item.key, parseFloat(e.target.value))}
-                      className="flex-1 accent-primary cursor-pointer"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onMeasurementChange(item.key, Math.min(item.max, val + 0.5))}
-                      className="px-2.5 py-1 rounded-lg border bg-background hover:bg-muted font-bold text-xs"
-                      title="افزایش نیم سانتی‌متر"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
+                <MeasurementSliderInput
+                  key={item.key}
+                  item={item}
+                  value={val}
+                  onChange={onMeasurementChange}
+                />
               );
             })}
           </div>
         </div>
       )}
 
-      {/* Tab 3: Posture Adjustments */}
+      {/* Tab 3: عیوب اندام */}
       {activeTab === 'POSTURE' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between border-b pb-2">
             <span className="text-xs font-bold text-foreground">تعدیل عیوب اندامی</span>
-            <span className="text-[11px] text-muted-foreground">اعمال در خطوط الگو</span>
+            <span className="text-[11px] text-muted-foreground">اعمال آنی در هندسه الگو</span>
           </div>
 
           <div className="space-y-2">
             <label className="flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted cursor-pointer text-xs font-bold">
-              <span>شکم برجسته (Prominent Abdomen)</span>
+              <span>شکم برجسته (اصلاح خط وسط جلو)</span>
               <input
                 type="checkbox"
                 checked={!!posture.prominentAbdomen}
@@ -395,19 +554,17 @@ export function StudioSidebar({
             </label>
 
             <label className="flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted cursor-pointer text-xs font-bold">
-              <span>گودی کمر (Swayback Lordosis)</span>
+              <span>گودی کمر (اصلاح کمر پشت و ساسون)</span>
               <input
                 type="checkbox"
                 checked={!!posture.swayback}
-                onChange={(e) =>
-                  setPosture((prev) => ({ ...prev, swayback: e.target.checked }))
-                }
+                onChange={(e) => setPosture((prev) => ({ ...prev, swayback: e.target.checked }))}
                 className="h-4 w-4 rounded accent-primary"
               />
             </label>
 
             <label className="flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted cursor-pointer text-xs font-bold">
-              <span>باسن برجسته (Prominent Hip)</span>
+              <span>باسن برجسته (افزایش قوس پهلو پشت)</span>
               <input
                 type="checkbox"
                 checked={!!posture.prominentHip}
@@ -419,8 +576,8 @@ export function StudioSidebar({
             </label>
           </div>
 
-          <div className="space-y-2 pt-2">
-            <label className="text-xs font-bold text-foreground">شیب سرشانه (Shoulder Slope)</label>
+          <div className="space-y-2 pt-2 border-t">
+            <label className="text-xs font-bold text-foreground block">شیب سرشانه</label>
             <div className="grid grid-cols-3 gap-2">
               {[
                 { id: 'NORMAL', label: 'طبیعی' },
@@ -435,7 +592,7 @@ export function StudioSidebar({
                   }
                   className={`py-2 text-center rounded-xl border text-xs font-bold transition-all ${
                     (posture.shoulderSlope || 'NORMAL') === opt.id
-                      ? 'bg-primary text-primary-foreground border-primary'
+                      ? 'bg-primary text-primary-foreground border-primary shadow-sm'
                       : 'bg-background hover:bg-muted text-foreground'
                   }`}
                 >
@@ -447,89 +604,139 @@ export function StudioSidebar({
         </div>
       )}
 
-      {/* Tab 4: Export Actions */}
+      {/* Tab 4: خروجی ۱:۱ */}
       {activeTab === 'EXPORT' && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between border-b pb-2">
-            <span className="text-xs font-bold text-foreground">خروجی‌های مقیاس ۱:۱</span>
-            <span className="text-[11px] text-muted-foreground">صنعتی و چاپ خانگی</span>
+          {/* Live A4 Tiling Preview Summary */}
+          <div className="rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-sky-950 dark:text-sky-100 flex items-center gap-1.5">
+                <Grid3X3 className="h-4 w-4 text-sky-600" />
+                <span>تعداد صفحات چاپی A4</span>
+              </span>
+              <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-sky-600 text-white">
+                {toPersianDigits(exportMetrics.tiling.totalPages)} صفحه
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] text-sky-800 dark:text-sky-200">
+              <span>
+                چیدمان:{' '}
+                <strong className="font-mono">
+                  {toPersianDigits(exportMetrics.tiling.cols)} ×{' '}
+                  {toPersianDigits(exportMetrics.tiling.rows)}
+                </strong>{' '}
+                (ستون × ردیف)
+              </span>
+              <span className="font-mono" dir="ltr">
+                {toPersianDigits(exportMetrics.widthCm)} × {toPersianDigits(exportMetrics.heightCm)} cm
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onToggleA4Tiling}
+              className={`w-full py-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 ${
+                showA4Tiling
+                  ? 'bg-sky-600 text-white border-sky-600'
+                  : 'bg-background hover:bg-muted text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-700'
+              }`}
+            >
+              <Grid3X3 className="h-3.5 w-3.5" />
+              <span>{showA4Tiling ? 'مخفی‌سازی پیش‌نمایش صفحات A4 روی بوم' : 'نمایش خط‌کش صفحات A4 روی بوم'}</span>
+            </button>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="flex items-center justify-between border-b pb-1.5">
+            <span className="text-xs font-bold text-foreground">دریافت فایل‌های مقیاس ۱:۱</span>
+            <span className="text-[11px] text-muted-foreground">
+              {seamAllowanceCm > 0
+                ? `با زاپاس ${toPersianDigits(seamAllowanceCm)} cm`
+                : 'بدون زاپاس'}
+            </span>
+          </div>
+
+          <div className="space-y-2">
             <button
               type="button"
               disabled={isExporting}
               onClick={() => onExport('A4_PDF')}
-              className="w-full flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted text-right transition-colors"
+              className="w-full flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted disabled:opacity-60 text-right transition-colors"
             >
               <div className="flex items-center gap-2.5">
-                <Printer className="h-4 w-4 text-primary" />
+                <Printer className="h-4 w-4 text-primary shrink-0" />
                 <div>
-                  <span className="text-xs font-bold text-foreground block">چاپ چندصفحه‌ای A4</span>
+                  <span className="text-xs font-bold text-foreground flex items-center gap-2">
+                    <span>چاپ خانگی A4 ({toPersianDigits(exportMetrics.tiling.totalPages)} صفحه)</span>
+                  </span>
                   <span className="text-[11px] text-muted-foreground block">
-                    مختصات شیت، خط برش و مربع کالیبراسیون ۵×۵cm
+                    شامل علائم تراز برگه و مربع کالیبراسیون ۵×۵ cm
                   </span>
                 </div>
               </div>
-              <Download className="h-4 w-4 text-muted-foreground" />
+              {isExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin text-primary shrink-0" />
+              ) : (
+                <Download className="h-4 w-4 text-muted-foreground shrink-0" />
+              )}
             </button>
 
             <button
               type="button"
               disabled={isExporting}
               onClick={() => onExport('A0_PDF')}
-              className="w-full flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted text-right transition-colors"
+              className="w-full flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted disabled:opacity-60 text-right transition-colors"
             >
               <div className="flex items-center gap-2.5">
-                <FileDown className="h-4 w-4 text-primary" />
+                <FileDown className="h-4 w-4 text-primary shrink-0" />
                 <div>
                   <span className="text-xs font-bold text-foreground block">پلاتر یکپارچه A0</span>
                   <span className="text-[11px] text-muted-foreground block">
-                    رول طولی بدون نیاز به چسباندن برگه‌ها
+                    رول چاپ صنعتی بدون نیاز به چسباندن برگه‌ها
                   </span>
                 </div>
               </div>
-              <Download className="h-4 w-4 text-muted-foreground" />
+              <Download className="h-4 w-4 text-muted-foreground shrink-0" />
             </button>
 
             <button
               type="button"
               disabled={isExporting}
               onClick={() => onExport('SVG')}
-              className="w-full flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted text-right transition-colors"
+              className="w-full flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted disabled:opacity-60 text-right transition-colors"
             >
               <div className="flex items-center gap-2.5">
-                <FileCode className="h-4 w-4 text-primary" />
+                <FileCode className="h-4 w-4 text-primary shrink-0" />
                 <div>
-                  <span className="text-xs font-bold text-foreground block">وکتور خام SVG</span>
+                  <span className="text-xs font-bold text-foreground block">وکتور لایه‌بندی شده SVG</span>
                   <span className="text-[11px] text-muted-foreground block">
-                    لایرها، راستا و مشخصات فارسی
+                    قابل ویرایش در ایلاستریتور، کورل و اینک‌اسکیپ
                   </span>
                 </div>
               </div>
-              <Download className="h-4 w-4 text-muted-foreground" />
+              <Download className="h-4 w-4 text-muted-foreground shrink-0" />
             </button>
 
             <button
               type="button"
               disabled={isExporting}
               onClick={() => onExport('DXF')}
-              className="w-full flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted text-right transition-colors"
+              className="w-full flex items-center justify-between p-3 rounded-xl border bg-background hover:bg-muted disabled:opacity-60 text-right transition-colors"
             >
               <div className="flex items-center gap-2.5">
-                <Layers className="h-4 w-4 text-primary" />
+                <Layers className="h-4 w-4 text-primary shrink-0" />
                 <div>
-                  <span className="text-xs font-bold text-foreground block">استاندارد ASTM / AAMA-DXF</span>
+                  <span className="text-xs font-bold text-foreground block">فایل صنعتی ASTM / AAMA-DXF</span>
                   <span className="text-[11px] text-muted-foreground block">
-                    سازگار با دستگاه‌های برش خودکار و نرم‌افزارهای Gerber و Lectra
+                    سازگار با دستگاه‌های برش خودکار و Gerber / Lectra
                   </span>
                 </div>
               </div>
-              <Download className="h-4 w-4 text-muted-foreground" />
+              <Download className="h-4 w-4 text-muted-foreground shrink-0" />
             </button>
           </div>
         </div>
       )}
-    </div>
+    </aside>
   );
 }
