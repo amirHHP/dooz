@@ -3,40 +3,104 @@
 import React, { useState, useMemo } from 'react';
 import { calculateFabricConsumption, FabricPatternType } from '@/types/marketplace';
 import { toPersianDigits } from '@/lib/format';
-import { AlertCircle, Ruler, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, Ruler, CheckCircle2, Info } from 'lucide-react';
+
+export interface FabricRequirementsInput {
+  recommendedFabrics?: string[];
+  bolt150cmLengthMeters?: number;
+  bolt110cmLengthMeters?: number;
+  liningLengthMeters?: number;
+  interfacingMeters?: number;
+  notes?: string;
+}
 
 export interface FabricCalculatorProps {
+  category?: string;
+  fabricRequirements?: FabricRequirementsInput | any;
   bodiceLength?: number;
   skirtLength?: number;
   sleeveLength?: number;
   recommendedFabrics?: string[];
 }
 
+function getCategoryDefaultLengths(category?: string): {
+  bodiceLength: number;
+  skirtLength: number;
+  sleeveLength: number;
+} {
+  switch (category) {
+    case 'SKIRTS':
+      return { bodiceLength: 0, skirtLength: 70, sleeveLength: 0 };
+    case 'TROUSERS':
+      return { bodiceLength: 0, skirtLength: 108, sleeveLength: 0 };
+    case 'TOPS_BLOUSES':
+      return { bodiceLength: 64, skirtLength: 0, sleeveLength: 62 };
+    case 'DRESSES':
+      return { bodiceLength: 42, skirtLength: 95, sleeveLength: 55 };
+    case 'OUTERWEAR':
+      return { bodiceLength: 46, skirtLength: 75, sleeveLength: 62 };
+    default:
+      return { bodiceLength: 42, skirtLength: 65, sleeveLength: 60 };
+  }
+}
+
+function getCategoryLayoutPieces(category?: string): string[] {
+  switch (category) {
+    case 'SKIRTS':
+      return ['پیش دامن', 'پشت دامن', 'کمری و سجاف'];
+    case 'TROUSERS':
+      return ['پیش شلوار', 'پشت شلوار', 'کمری و جیب'];
+    case 'TOPS_BLOUSES':
+      return ['پیش بالاتنه', 'پشت بالاتنه', 'آستین و مچی'];
+    case 'DRESSES':
+      return ['بالاتنه و دامن پیش', 'بالاتنه و دامن پشت', 'آستین / سجاف'];
+    case 'OUTERWEAR':
+      return ['پیش مانتو', 'پشت مانتو', 'آستین و یقه'];
+    default:
+      return ['پیش بالاتنه', 'پشت بالاتنه', 'آستین'];
+  }
+}
+
 export function FabricCalculator({
-  bodiceLength = 42,
-  skirtLength = 65,
-  sleeveLength = 60,
+  category,
+  fabricRequirements,
+  bodiceLength,
+  skirtLength,
+  sleeveLength,
   recommendedFabrics = ['کرپ باربی', 'فاستونی پشمی', 'کتان ترک'],
 }: FabricCalculatorProps) {
   const [size, setSize] = useState<number>(40);
   const [fabricWidth, setFabricWidth] = useState<110 | 150>(150);
   const [fabricPattern, setFabricPattern] = useState<FabricPatternType>('SOLID');
 
+  const categoryDefaults = getCategoryDefaultLengths(category);
+  const resolvedBodice = bodiceLength ?? categoryDefaults.bodiceLength;
+  const resolvedSkirt = skirtLength ?? categoryDefaults.skirtLength;
+  const resolvedSleeve = sleeveLength ?? categoryDefaults.sleeveLength;
+
+  const dbFabrics: string[] =
+    Array.isArray(fabricRequirements?.recommendedFabrics) &&
+    fabricRequirements.recommendedFabrics.length > 0
+      ? fabricRequirements.recommendedFabrics
+      : recommendedFabrics;
+
   const calculation = useMemo(() => {
     return calculateFabricConsumption({
-      bodiceLength,
-      skirtLength,
-      sleeveLength,
+      bodiceLength: resolvedBodice,
+      skirtLength: resolvedSkirt,
+      sleeveLength: resolvedSleeve,
       size,
       fabricWidth,
       fabricPattern,
       allowanceCm: 20,
     });
-  }, [bodiceLength, skirtLength, sleeveLength, size, fabricWidth, fabricPattern]);
+  }, [resolvedBodice, resolvedSkirt, resolvedSleeve, size, fabricWidth, fabricPattern]);
+
+  const layoutPieces = getCategoryLayoutPieces(category);
 
   return (
     <div className="rounded-2xl border bg-card p-6 shadow-sm space-y-6">
-      <div className="flex items-center justify-between border-b pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-4">
         <div className="flex items-center gap-2.5">
           <Ruler className="h-5 w-5 text-primary" />
           <h3 className="text-lg font-bold text-foreground">محاسبه‌گر هوشمند متراژ پارچه</h3>
@@ -138,7 +202,7 @@ export function FabricCalculator({
         </div>
       </div>
 
-      {/* Layout Schematic SVG */}
+      {/* Category-Matched Layout Schematic SVG */}
       <div className="space-y-2">
         <span className="text-xs font-semibold text-muted-foreground">طرحواره شبیه‌ساز برش روی طاقه:</span>
         <div className="relative h-28 rounded-xl border bg-background p-3 flex items-center justify-center overflow-hidden">
@@ -147,41 +211,85 @@ export function FabricCalculator({
             <rect x="10" y="10" width="480" height="80" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.5" rx="4" />
             {calculation.layoutType === 'PARALLEL' ? (
               <>
-                {/* Parallel Panels */}
-                <rect x="25" y="18" width="130" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="90" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">پیش بالاتنه</text>
+                <rect x="25" y="18" width="140" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+                <text x="95" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                  {layoutPieces[0]}
+                </text>
 
-                <rect x="165" y="18" width="130" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="230" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">پشت بالاتنه</text>
+                <rect x="178" y="18" width="140" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+                <text x="248" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                  {layoutPieces[1]}
+                </text>
 
-                <rect x="305" y="18" width="110" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="360" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">آستین</text>
+                <rect x="331" y="18" width="135" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+                <text x="398" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                  {layoutPieces[2]}
+                </text>
               </>
             ) : (
               <>
-                {/* Stacked Panels */}
-                <rect x="20" y="20" width="105" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="72" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">پیش</text>
+                <rect x="20" y="20" width="108" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+                <text x="74" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                  {layoutPieces[0]}
+                </text>
 
-                <rect x="135" y="20" width="105" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="187" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">پشت</text>
+                <rect x="136" y="20" width="108" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+                <text x="190" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                  {layoutPieces[1]}
+                </text>
 
-                <rect x="250" y="20" width="105" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="302" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">دامن</text>
+                <rect x="252" y="20" width="108" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+                <text x="306" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                  {layoutPieces[2]}
+                </text>
 
-                <rect x="365" y="20" width="105" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="417" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">آستین</text>
+                <rect x="368" y="20" width="105" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+                <text x="420" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                  سجاف و زاپاس
+                </text>
               </>
             )}
           </svg>
         </div>
       </div>
 
+      {/* Extra DB Requirements (lining, interfacing, notes) */}
+      {(fabricRequirements?.liningLengthMeters ||
+        fabricRequirements?.interfacingMeters ||
+        fabricRequirements?.notes) && (
+        <div className="rounded-xl border bg-muted/20 p-3.5 space-y-2 text-xs">
+          <div className="flex flex-wrap gap-4">
+            {fabricRequirements?.liningLengthMeters && (
+              <span className="text-foreground">
+                آستر پیشنهادی:{' '}
+                <strong className="font-mono text-primary">
+                  {toPersianDigits(fabricRequirements.liningLengthMeters)} متر
+                </strong>
+              </span>
+            )}
+            {fabricRequirements?.interfacingMeters && (
+              <span className="text-foreground">
+                لایی چسب:{' '}
+                <strong className="font-mono text-primary">
+                  {toPersianDigits(fabricRequirements.interfacingMeters)} متر
+                </strong>
+              </span>
+            )}
+          </div>
+          {fabricRequirements?.notes && (
+            <p className="text-muted-foreground flex items-start gap-1.5 leading-relaxed">
+              <Info className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
+              <span>{fabricRequirements.notes}</span>
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Recommended Fabrics List */}
-      <div className="pt-2">
+      <div className="pt-1">
         <span className="text-xs font-semibold text-muted-foreground">پارچه‌های پیشنهادی طراح:</span>
         <div className="flex flex-wrap gap-2 mt-1.5">
-          {recommendedFabrics.map((f) => (
+          {dbFabrics.map((f) => (
             <span
               key={f}
               className="inline-flex items-center gap-1 text-xs bg-muted border px-2.5 py-1 rounded-lg text-foreground"

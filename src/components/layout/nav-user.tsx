@@ -6,11 +6,12 @@ import { useSession, signOut } from "next-auth/react";
 import {
   LogIn,
   LogOut,
-  User as UserIcon,
   Palette,
   Briefcase,
   ChevronDown,
   Coins,
+  BookOpen,
+  Ruler,
 } from "lucide-react";
 
 export function NavUser() {
@@ -18,7 +19,6 @@ export function NavUser() {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Close dropdown on outside click
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
@@ -31,7 +31,7 @@ export function NavUser() {
 
   if (status === "loading") {
     return (
-      <div className="h-9 w-24 rounded-lg bg-muted/60 animate-pulse hidden sm:block" />
+      <div className="h-9 w-24 rounded-xl bg-muted/60 animate-pulse hidden sm:block" />
     );
   }
 
@@ -39,7 +39,7 @@ export function NavUser() {
     return (
       <Link
         href="/login"
-        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-teal-600/30 hover:border-teal-600 bg-teal-50/50 dark:bg-teal-950/30 text-teal-700 dark:text-teal-300 font-bold text-xs transition-all shadow-sm hover:shadow"
+        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-primary/30 hover:border-primary bg-primary/5 text-primary font-bold text-xs transition-all shadow-sm hover:bg-primary/10 whitespace-nowrap"
       >
         <LogIn className="h-3.5 w-3.5" />
         <span>ورود / ثبت‌نام</span>
@@ -49,14 +49,14 @@ export function NavUser() {
 
   const user = session.user;
   const role = user.role || "USER";
-  const initial = user.name?.slice(0, 1) || "ک";
+  const initial = user.name?.slice(0, 1) || "د";
 
   const roleLabel =
     role === "CREATOR"
-      ? "طراح"
+      ? "طراح الگو"
       : role === "ADMIN"
       ? "مدیر"
-      : "خیاط";
+      : "خریدار / خیاط";
 
   const roleBadgeColor =
     role === "CREATOR"
@@ -70,16 +70,18 @@ export function NavUser() {
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-2 p-1.5 sm:px-2.5 sm:py-1 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        className="flex items-center gap-2 p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl border border-border bg-background hover:bg-muted transition-colors"
       >
-        <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-teal-500 to-emerald-400 text-white font-black text-xs flex items-center justify-center shadow-sm">
+        <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-primary to-purple-500 text-white font-black text-xs flex items-center justify-center shadow-sm">
           {initial}
         </div>
         <div className="hidden sm:flex flex-col text-right">
-          <span className="text-xs font-bold text-foreground leading-tight">
+          <span className="text-xs font-bold text-foreground leading-tight max-w-[110px] truncate">
             {user.name || "کاربر دوز"}
           </span>
-          <span className={`text-[10px] px-1.5 py-0.2 rounded-full border self-start font-medium ${roleBadgeColor}`}>
+          <span
+            className={`text-[10px] px-1.5 rounded-full border self-start font-medium ${roleBadgeColor}`}
+          >
             {roleLabel}
           </span>
         </div>
@@ -87,44 +89,55 @@ export function NavUser() {
       </button>
 
       {isOpen && (
-        <div className="absolute left-0 mt-2 w-56 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+        <div className="absolute left-0 mt-2 w-64 rounded-2xl bg-card border shadow-xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
           {/* Header */}
-          <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800">
-            <p className="text-xs font-black text-slate-900 dark:text-white truncate">
-              {user.name}
+          <div className="px-4 py-2.5 border-b">
+            <p className="text-xs font-black text-foreground truncate">
+              {user.name || "کاربر دوز"}
             </p>
-            <p className="text-[11px] text-slate-400 truncate mt-0.5">
+            <p className="text-[11px] text-muted-foreground truncate mt-0.5 font-mono" dir="ltr">
               {user.email}
             </p>
           </div>
 
-          {/* Links */}
-          <div className="py-1">
-            {role === "CREATOR" && (
-              <>
-                <Link
-                  href="/creator"
-                  onClick={() => setIsOpen(false)}
-                  className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                >
-                  <Palette className="h-4 w-4 text-teal-600" />
-                  <span>استودیو طراحان</span>
-                </Link>
-                <Link
-                  href="/creator/earnings"
-                  onClick={() => setIsOpen(false)}
-                  className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                >
-                  <Coins className="h-4 w-4 text-amber-500" />
-                  <span>مدیریت درآمد و تسویه</span>
-                </Link>
-              </>
-            )}
+          {/* Buyer & Library Links */}
+          <div className="py-1.5">
+            <Link
+              href="/library"
+              onClick={() => setIsOpen(false)}
+              className="flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-foreground hover:bg-muted transition-colors"
+            >
+              <BookOpen className="h-4 w-4 text-primary" />
+              <span>کتابخانه و سفارش‌های من</span>
+            </Link>
 
+            <Link
+              href="/creator"
+              onClick={() => setIsOpen(false)}
+              className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-foreground hover:bg-muted transition-colors"
+            >
+              <Palette className="h-4 w-4 text-teal-600" />
+              <span>پنل فروش طراحان</span>
+            </Link>
+
+            {(role === "CREATOR" || role === "ADMIN") && (
+              <Link
+                href="/creator/earnings"
+                onClick={() => setIsOpen(false)}
+                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+              >
+                <Coins className="h-4 w-4 text-amber-500" />
+                <span>کیف پول و تسویه حساب</span>
+              </Link>
+            )}
+          </div>
+
+          {/* Studio & Tailoring Tools */}
+          <div className="py-1.5 border-t">
             <Link
               href="/clients"
               onClick={() => setIsOpen(false)}
-              className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
             >
               <Briefcase className="h-4 w-4 text-primary" />
               <span>پرونده مشتریان</span>
@@ -133,22 +146,22 @@ export function NavUser() {
             <Link
               href="/studio"
               onClick={() => setIsOpen(false)}
-              className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
             >
-              <UserIcon className="h-4 w-4 text-primary" />
-              <span>میز کار الگو</span>
+              <Ruler className="h-4 w-4 text-primary" />
+              <span>استودیو آنلاین الگو</span>
             </Link>
           </div>
 
           {/* Sign Out */}
-          <div className="pt-1 border-t border-slate-100 dark:border-slate-800">
+          <div className="pt-1 border-t">
             <button
               type="button"
               onClick={() => {
                 setIsOpen(false);
                 signOut({ callbackUrl: "/" });
               }}
-              className="w-full flex items-center gap-2 px-4 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors text-right"
+              className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors text-right"
             >
               <LogOut className="h-4 w-4" />
               <span>خروج از حساب</span>

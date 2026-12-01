@@ -18,41 +18,63 @@ export function Footer() {
               <span className="text-lg font-bold">دوز (Dooz)</span>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              سامانه یکپارچه الگوسازی پارامتریک، پرونده اندازه‌گیری مشتریان خیاطی و مارکت‌پلیس دوطرفه الگو در ایران. محاسبات هندسی دقیق با خروجی چاپ سایز واقعی ۱:۱.
+              بازار تخصصی خرید و فروش الگوهای خیاطی (دیجیتال و پرینت‌شده کاغذی A0) و استودیو الگوسازی پارامتریک ایران؛ فرصتی برای کسب درآمد طراحان بدون نیاز به سرمایه دوخت و انبار.
             </p>
           </div>
 
-          {/* Col 2: Platform Modules */}
+          {/* Col 2: Marketplace & Buyer */}
           <div>
-            <h3 className="text-sm font-bold text-foreground mb-3">بخش‌های سامانه</h3>
+            <h3 className="text-sm font-bold text-foreground mb-3">بازار و امکانات خریداران</h3>
             <ul className="space-y-2 text-sm text-muted-foreground">
               <li>
-                <Link href="/studio" className="hover:text-primary transition-colors">استودیو پارامتریک الگو</Link>
+                <Link href="/marketplace" className="hover:text-primary transition-colors">
+                  بازار الگوها (فایل و چاپی)
+                </Link>
               </li>
               <li>
-                <Link href="/clients" className="hover:text-primary transition-colors">مدیریت مشتریان و اندازه‌ها</Link>
+                <Link href="/library" className="hover:text-primary transition-colors">
+                  کتابخانه و پیگیری سفارش‌های من
+                </Link>
               </li>
               <li>
-                <Link href="/marketplace" className="hover:text-primary transition-colors">فروشگاه و مارکت‌پلیس الگوها</Link>
+                <Link href="/studio" className="hover:text-primary transition-colors">
+                  استودیو آنلاین الگوسازی ۱:۱
+                </Link>
               </li>
               <li>
-                <Link href="/ai-analyzer" className="hover:text-primary transition-colors">آنالیز هوشمند لباس با هوش مصنوعی</Link>
+                <Link href="/ai-analyzer" className="hover:text-primary transition-colors">
+                  تبدیل عکس ژورنال به الگو (هوش مصنوعی)
+                </Link>
               </li>
               <li>
-                <Link href="/creator" className="hover:text-primary transition-colors">پنل طراحان و درآمدزایی</Link>
+                <Link href="/clients" className="hover:text-primary transition-colors">
+                  پرونده اندازه‌گیری مشتریان (CRM)
+                </Link>
               </li>
             </ul>
           </div>
 
-          {/* Col 3: Drafting Methods */}
+          {/* Col 3: Creators & Print-on-Demand */}
           <div>
-            <h3 className="text-sm font-bold text-foreground mb-3">متدهای الگوسازی</h3>
+            <h3 className="text-sm font-bold text-foreground mb-3">طراحان و فروش الگو</h3>
             <ul className="space-y-2 text-sm text-muted-foreground">
-              <li>متد مولر آلمان (Müller) — دقت و برازش عالی</li>
-              <li>متد متریک انگلیس (Metric) — استاندارد صنعتی</li>
-              <li>متد گرلاوین (Grlawein) — سادگی و بومی‌سازی</li>
-              <li>تطبیق عیوب اندامی (شکم، گودی کمر، شانه)</li>
-              <li>خروجی PDF پلاتر A0 و کاشی‌بندی A4 شابلون‌دار</li>
+              <li>
+                <Link href="/creator" className="hover:text-primary transition-colors">
+                  پنل مدیریت و فروش طراحان
+                </Link>
+              </li>
+              <li>
+                <Link href="/creator/new" className="hover:text-primary transition-colors">
+                  انتشار الگوی جدید (دیجیتال + چاپی)
+                </Link>
+              </li>
+              <li>
+                <Link href="/creator/earnings" className="hover:text-primary transition-colors">
+                  داشبورد درآمد و تسویه شبا
+                </Link>
+              </li>
+              <li>سهم ۸۰٪ طراح از فروش فایل دیجیتال</li>
+              <li>۱۵٪ حق‌التالیف از چاپ و ارسال پلاتر A0</li>
             </ul>
           </div>
 
@@ -60,10 +82,10 @@ export function Footer() {
           <div>
             <h3 className="text-sm font-bold text-foreground mb-3">استانداردها و تضمین‌ها</h3>
             <ul className="space-y-2 text-sm text-muted-foreground">
-              <li>مقیاس چاپ ۱:۱ به همراه مربع کالیبراسیون ۵×۵ سانتی‌متر</li>
-              <li>محاسبه خودکار متراژ پارچه برای عرض‌های ۱۱۰ و ۱۵۰ سانتی‌متر</li>
-              <li>تسهیم منصفانه ۸۰٪ سهم طراح / ۲۰٪ کارمزد پلتفرم</li>
-              <li>تسویه حساب مستقیم بانکی از طریق شماره شبا</li>
+              <li>چاپ کاغذی پلاتر A0 و ارسال با پست پیشتاز</li>
+              <li>فایل خانگی A4 با مربع کالیبراسیون ۵×۵ سانتی‌متر</li>
+              <li>پشتیبانی از متدهای مولر، متریک و گرلاوین</li>
+              <li>محاسبه هوشمند متراژ پارچه (طاقه ۱۱۰ و ۱۵۰ cm)</li>
             </ul>
           </div>
         </div>
@@ -71,7 +93,7 @@ export function Footer() {
         <div className="mt-8 pt-6 border-t flex flex-col sm:flex-row items-center justify-between text-xs text-muted-foreground gap-4">
           <p>© {currentYear} دوز. تمامی حقوق محفوظ است.</p>
           <p className="flex items-center gap-1">
-            طراحی‌شده با <Heart className="h-3 w-3 text-red-500 fill-red-500" /> برای جامعه خیاطان و طراحان ایران
+            ساخته‌شده با <Heart className="h-3 w-3 text-red-500 fill-red-500" /> برای طراحان، فارغ‌التحصیلان مد و خیاطان ایران
           </p>
         </div>
       </div>

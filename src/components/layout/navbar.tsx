@@ -1,75 +1,212 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { Scissors, Ruler, ShoppingBag, Sparkles, User, Palette } from "lucide-react";
+import { usePathname } from "next/navigation";
+import {
+  Scissors,
+  Ruler,
+  ShoppingBag,
+  Sparkles,
+  Palette,
+  BookOpen,
+  Users,
+  Menu,
+  X,
+  PlusCircle,
+} from "lucide-react";
 import { NavUser } from "@/components/layout/nav-user";
 
+const NAV_ITEMS = [
+  {
+    href: "/marketplace",
+    label: "بازار الگوها",
+    icon: ShoppingBag,
+    highlight: false,
+  },
+  {
+    href: "/creator",
+    label: "فروش طرح (طراحان)",
+    icon: Palette,
+    highlight: false,
+  },
+  {
+    href: "/studio",
+    label: "استودیو آنلاین",
+    icon: Ruler,
+    highlight: false,
+  },
+  {
+    href: "/library",
+    label: "خریدهای من",
+    icon: BookOpen,
+    highlight: false,
+  },
+  {
+    href: "/ai-analyzer",
+    label: "تبدیل عکس به الگو",
+    icon: Sparkles,
+    highlight: true,
+  },
+];
+
 export function Navbar() {
+  const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Close drawer on route change
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  // Close drawer on Escape
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setMobileOpen(false);
+    }
+    if (mobileOpen) {
+      document.addEventListener("keydown", onKeyDown);
+      return () => document.removeEventListener("keydown", onKeyDown);
+    }
+  }, [mobileOpen]);
+
+  const isActive = (href: string) => {
+    if (href === "/") return pathname === "/";
+    return pathname === href || pathname?.startsWith(`${href}/`);
+  };
+
   return (
-    <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <div className="container mx-auto flex h-16 items-center justify-between px-4 sm:px-6">
-        {/* Brand / Logo */}
-        <div className="flex items-center gap-6">
-          <Link href="/" className="flex items-center gap-2.5 group">
+    <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/75">
+      <div className="container mx-auto flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
+        {/* Right: Mobile Toggle + Brand + Desktop Nav */}
+        <div className="flex items-center gap-3 lg:gap-6 min-w-0">
+          {/* Mobile Hamburger Button */}
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            aria-label={mobileOpen ? "بستن منو" : "باز کردن منو"}
+            aria-expanded={mobileOpen}
+            className="md:hidden inline-flex h-10 w-10 items-center justify-center rounded-xl border bg-background text-foreground hover:bg-muted transition-colors shrink-0"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+
+          {/* Brand / Logo */}
+          <Link href="/" className="flex items-center gap-2.5 group shrink-0">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm transition-transform group-hover:scale-105">
               <Scissors className="h-5 w-5 transform -rotate-45" />
             </div>
             <div className="flex flex-col">
-              <span className="text-xl font-black tracking-tight text-foreground">دوز</span>
-              <span className="text-[10px] text-muted-foreground -mt-1 font-medium">استودیو الگوسازی پارامتریک</span>
+              <span className="text-xl font-black tracking-tight text-foreground leading-none">
+                دوز
+              </span>
+              <span className="text-[10px] text-muted-foreground mt-0.5 font-medium hidden sm:block">
+                بازار و استودیو الگو
+              </span>
             </div>
           </Link>
 
           {/* Desktop Navigation Links */}
-          <nav className="hidden md:flex items-center gap-1 text-sm font-medium">
-            <Link
-              href="/studio"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-foreground/80 hover:text-foreground hover:bg-muted transition-colors"
-            >
-              <Ruler className="h-4 w-4 text-primary" />
-              <span>استودیو الگو</span>
-            </Link>
-            <Link
-              href="/clients"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-foreground/80 hover:text-foreground hover:bg-muted transition-colors"
-            >
-              <User className="h-4 w-4 text-primary" />
-              <span>پرونده مشتریان</span>
-            </Link>
-            <Link
-              href="/marketplace"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-foreground/80 hover:text-foreground hover:bg-muted transition-colors"
-            >
-              <ShoppingBag className="h-4 w-4 text-primary" />
-              <span>مارکت‌پلیس الگو</span>
-            </Link>
-            <Link
-              href="/ai-analyzer"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-foreground/80 hover:text-foreground hover:bg-muted transition-colors"
-            >
-              <Sparkles className="h-4 w-4 text-amber-500" />
-              <span>دستیار هوش مصنوعی</span>
-            </Link>
-            <Link
-              href="/creator"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-foreground/80 hover:text-foreground hover:bg-muted transition-colors"
-            >
-              <Palette className="h-4 w-4 text-primary" />
-              <span>پنل طراحان</span>
-            </Link>
+          <nav className="hidden md:flex items-center gap-1 text-xs lg:text-sm font-medium">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = isActive(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`flex items-center gap-1.5 px-2.5 lg:px-3 py-2 rounded-xl transition-colors whitespace-nowrap ${
+                    active
+                      ? "bg-primary/10 text-primary font-bold"
+                      : "text-foreground/80 hover:text-foreground hover:bg-muted"
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      item.highlight
+                        ? "text-amber-500"
+                        : active
+                        ? "text-primary"
+                        : "text-primary/80"
+                    }`}
+                  />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
           </nav>
         </div>
 
-        {/* Action Buttons & Auth */}
-        <div className="flex items-center gap-2.5">
+        {/* Left: User Menu & Primary Quick CTA */}
+        <div className="flex items-center gap-2 shrink-0">
           <NavUser />
           <Link
-            href="/studio"
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-3.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
+            href="/creator/new"
+            className="hidden sm:inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors whitespace-nowrap"
           >
-            <Scissors className="h-4 w-4" />
-            <span className="hidden sm:inline">شروع الگوسازی</span>
+            <PlusCircle className="h-4 w-4" />
+            <span>ثبت و فروش الگو</span>
           </Link>
         </div>
       </div>
+
+      {/* Mobile Drawer Menu */}
+      {mobileOpen && (
+        <div className="md:hidden border-t bg-background/98 backdrop-blur-md shadow-xl animate-in fade-in slide-in-from-top-2 duration-150">
+          <nav className="container mx-auto px-4 py-4 space-y-1.5">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = isActive(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileOpen(false)}
+                  className={`flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-bold transition-colors ${
+                    active
+                      ? "bg-primary/10 text-primary border border-primary/20"
+                      : "text-foreground/85 hover:bg-muted"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon
+                      className={`h-4 w-4 ${
+                        item.highlight ? "text-amber-500" : "text-primary"
+                      }`}
+                    />
+                    <span>{item.label}</span>
+                  </span>
+                </Link>
+              );
+            })}
+
+            {/* Secondary quick access in mobile drawer */}
+            <div className="pt-2 mt-2 border-t space-y-1.5">
+              <Link
+                href="/clients"
+                onClick={() => setMobileOpen(false)}
+                className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                  isActive("/clients")
+                    ? "bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                }`}
+              >
+                <Users className="h-4 w-4 text-primary" />
+                <span>پرونده مشتریان خیاطی (CRM)</span>
+              </Link>
+
+              <Link
+                href="/creator/new"
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center justify-center gap-2 w-full rounded-xl bg-primary px-4 py-3 text-xs font-bold text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
+              >
+                <PlusCircle className="h-4 w-4" />
+                <span>طراح هستم — شروع فروش الگو</span>
+              </Link>
+            </div>
+          </nav>
+        </div>
+      )}
     </header>
   );
 }
