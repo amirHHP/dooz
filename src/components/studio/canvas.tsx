@@ -127,7 +127,7 @@ export function StudioCanvas({
 
   const clampZoom = useCallback((k: number) => {
     if (!Number.isFinite(k)) return 1.0;
-    return Math.min(5.0, Math.max(0.25, Number(k)));
+    return Math.min(5.0, Math.max(0.2, Number(k)));
   }, []);
 
   // Attach non-passive wheel listener so scrolling zooms smoothly without scrolling page
