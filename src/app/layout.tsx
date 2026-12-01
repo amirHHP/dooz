@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import "@fontsource-variable/vazirmatn";
 import "./globals.css";
 import { Navbar } from "@/components/layout/navbar";
 import { Footer } from "@/components/layout/footer";

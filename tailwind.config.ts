@@ -18,9 +18,8 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: [
+          '"Vazirmatn"',
           "var(--font-vazirmatn)",
-          "Vazirmatn Variable",
-          "Vazirmatn",
           "-apple-system",
           "BlinkMacSystemFont",
           "Segoe UI",
