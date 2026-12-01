@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getFile } from "@/lib/storage";
 import { draftPattern } from "@/lib/drafting";
+import { SEEDED_PATTERNS } from "@/types/marketplace";
 import type {
   BlockType,
   DraftingMethod,
@@ -16,6 +17,24 @@ import type {
 export const dynamic = "force-dynamic";
 
 type DownloadFormat = "A4_PDF" | "A0_PDF" | "SVG" | "DXF";
+
+interface DownloadablePattern {
+  id: string;
+  slug: string;
+  creatorId: string;
+  price: number;
+  baseBlock?: string | null;
+  draftingMethod?: string | null;
+  fitType?: string | null;
+  hasSeamAllowance?: boolean | null;
+  attachmentType?: string | null;
+  parametricConfig?: unknown;
+  blueprintPdfUrl?: string | null;
+  a4PdfUrl?: string | null;
+  a0PdfUrl?: string | null;
+  dxfFileUrl?: string | null;
+  previewSheetUrl?: string | null;
+}
 
 const FORMAT_META: Record<
   DownloadFormat,
@@ -142,9 +161,27 @@ export async function GET(
 
     const format = rawFormat as DownloadFormat;
 
-    const pattern = await prisma.patternProduct.findFirst({
-      where: { OR: [{ id }, { slug: id }] },
-    });
+    let pattern: DownloadablePattern | null = null;
+    let isFromSeedFallback = false;
+
+    try {
+      pattern = await prisma.patternProduct.findFirst({
+        where: { OR: [{ id }, { slug: id }] },
+      });
+    } catch (dbErr) {
+      console.warn(
+        "GET /api/patterns/[id]/download DB lookup failed, falling back to SEEDED_PATTERNS:",
+        dbErr
+      );
+    }
+
+    if (!pattern) {
+      const seeded = SEEDED_PATTERNS.find((p) => p.id === id || p.slug === id);
+      if (seeded) {
+        pattern = seeded;
+        isFromSeedFallback = true;
+      }
+    }
 
     if (!pattern) {
       return NextResponse.json(
@@ -156,7 +193,12 @@ export async function GET(
     // Access check: free pattern OR creator/admin OR completed purchase
     const isFree = pattern.price === 0;
     if (!isFree) {
-      const session = await auth();
+      let session = null;
+      try {
+        session = await auth();
+      } catch (authErr) {
+        console.warn("GET /api/patterns/[id]/download auth check failed:", authErr);
+      }
       if (!session?.user?.id) {
         return NextResponse.json(
           { success: false, error: "برای دانلود این الگو ابتدا وارد حساب کاربری خود شوید." },
@@ -168,16 +210,27 @@ export async function GET(
         pattern.creatorId === session.user.id || session.user.role === "ADMIN";
 
       if (!isOwnerOrAdmin) {
-        const purchase = await prisma.purchase.findFirst({
-          where: {
-            userId: session.user.id,
-            patternId: pattern.id,
-            status: "COMPLETED",
-          },
-          select: { id: true },
-        });
+        let hasCompletedPurchase = false;
+        if (!isFromSeedFallback) {
+          try {
+            const purchase = await prisma.purchase.findFirst({
+              where: {
+                userId: session.user.id,
+                patternId: pattern.id,
+                status: "COMPLETED",
+              },
+              select: { id: true },
+            });
+            hasCompletedPurchase = Boolean(purchase);
+          } catch (purchaseErr) {
+            console.warn(
+              "GET /api/patterns/[id]/download purchase check failed while DB unreachable:",
+              purchaseErr
+            );
+          }
+        }
 
-        if (!purchase) {
+        if (!hasCompletedPurchase) {
           return NextResponse.json(
             { success: false, error: "شما مجوز دانلود این الگو را ندارید. لطفاً ابتدا الگو را خریداری کنید." },
             { status: 403 }
@@ -190,7 +243,7 @@ export async function GET(
     const filename = `${pattern.slug}-${meta.extension}`;
 
     // 1. Serve uploaded file if present & reachable
-    let uploadedUrl: string | null = null;
+    let uploadedUrl: string | null | undefined = null;
     if (format === "A4_PDF") {
       uploadedUrl = pattern.a4PdfUrl || (pattern.attachmentType === "BLUEPRINT_PDF" ? pattern.blueprintPdfUrl : null);
     } else if (format === "A0_PDF") {

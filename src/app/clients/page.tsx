@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { auth } from '@/lib/auth';
 import { toPersianDigits } from '@/lib/format';
@@ -11,31 +12,21 @@ import {
   UserCheck,
   ChevronLeft,
   Filter,
-  Ruler,
   FolderHeart,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
+
+export const dynamic = 'force-dynamic';
 
 interface ClientsPageProps {
   searchParams: Promise<{ q?: string; tag?: string }>;
 }
 
-export default async function ClientsPage({ searchParams }: ClientsPageProps) {
-  const { q, tag } = await searchParams;
-  const session = await auth();
-  let tailorId = session?.user?.id;
-
-  if (!tailorId) {
-    const demoTailor = await prisma.user.findFirst({
-      where: { email: 'tailor@dooz.ir' },
-    });
-    if (demoTailor) {
-      tailorId = demoTailor.id;
-    }
-  }
-
-  const clients = await prisma.clientProfile.findMany({
+async function fetchTailorClients(tailorId: string, q?: string, tag?: string) {
+  return prisma.clientProfile.findMany({
     where: {
-      ...(tailorId ? { tailorId } : {}),
+      tailorId,
       ...(q
         ? {
             OR: [
@@ -54,6 +45,31 @@ export default async function ClientsPage({ searchParams }: ClientsPageProps) {
       },
     },
   });
+}
+
+export default async function ClientsPage({ searchParams }: ClientsPageProps) {
+  const { q, tag } = await searchParams;
+  let session = null;
+  try {
+    session = await auth();
+  } catch (error) {
+    console.warn('Auth check failed in ClientsPage:', error);
+  }
+  const tailorId = session?.user?.id;
+
+  if (!tailorId) {
+    redirect('/login?callbackUrl=/clients');
+  }
+
+  let clients: Awaited<ReturnType<typeof fetchTailorClients>> = [];
+  let dbUnavailable = false;
+
+  try {
+    clients = await fetchTailorClients(tailorId, q, tag);
+  } catch (error) {
+    console.error('Failed to load clients from database:', error);
+    dbUnavailable = true;
+  }
 
   return (
     <div className="container mx-auto max-w-7xl px-4 py-8 space-y-8">
@@ -121,7 +137,33 @@ export default async function ClientsPage({ searchParams }: ClientsPageProps) {
       </div>
 
       {/* Clients Grid */}
-      {clients.length === 0 ? (
+      {dbUnavailable ? (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 p-10 text-center bg-amber-50/40 dark:bg-amber-950/20">
+          <AlertCircle className="mx-auto h-12 w-12 text-amber-600 dark:text-amber-400" />
+          <h3 className="text-lg font-bold text-foreground mt-4">
+            ارتباط با پایگاه داده موقتاً برقرار نیست
+          </h3>
+          <p className="text-sm text-muted-foreground mt-2 max-w-md mx-auto leading-relaxed">
+            در حال حاضر امکان بارگذاری پرونده مشتریان از سرور پایگاه داده وجود ندارد. لطفاً چند لحظه دیگر دوباره تلاش کنید یا مستقیماً از استودیوی الگوسازی استفاده نمایید.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href="/clients"
+              className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90 transition-colors"
+            >
+              <RefreshCw className="h-4 w-4" />
+              <span>تلاش مجدد</span>
+            </Link>
+            <Link
+              href="/studio"
+              className="inline-flex items-center gap-2 rounded-xl border bg-background px-4 py-2 text-sm font-bold text-foreground hover:bg-muted transition-colors"
+            >
+              <Scissors className="h-4 w-4" />
+              <span>ورود به استودیو</span>
+            </Link>
+          </div>
+        </div>
+      ) : clients.length === 0 ? (
         <div className="rounded-2xl border border-dashed p-12 text-center bg-card">
           <UserCheck className="mx-auto h-12 w-12 text-muted-foreground/60" />
           <h3 className="text-lg font-bold text-foreground mt-4">پرونده‌ای یافت نشد</h3>
