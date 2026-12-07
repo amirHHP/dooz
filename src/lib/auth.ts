@@ -77,6 +77,10 @@ export const authConfig: NextAuthConfig = {
               });
             }
 
+            if (user.isActive === false) {
+              return null;
+            }
+
             return {
               id: user.id,
               name: user.name,
@@ -97,7 +101,7 @@ export const authConfig: NextAuthConfig = {
             },
           });
 
-          if (!user || !user.passwordHash) {
+          if (!user || !user.passwordHash || user.isActive === false) {
             return null;
           }
 
@@ -150,6 +154,9 @@ export const authConfig: NextAuthConfig = {
             user.id = newUser.id;
             user.role = newUser.role as UserRole;
           } else {
+            if (existingUser.isActive === false) {
+              return false;
+            }
             user.id = existingUser.id;
             user.role = existingUser.role as UserRole;
             user.phone = existingUser.phone;

@@ -86,6 +86,7 @@ function StudioContent() {
   const queryRawBlock = searchParams.get('block') || searchParams.get('baseBlock');
   const queryMethod = searchParams.get('method');
   const queryFit = searchParams.get('fit');
+  const querySeam = searchParams.get('seam');
   const queryMode = searchParams.get('mode');
 
   // Core Drafting State
@@ -110,7 +111,9 @@ function StudioContent() {
     if (m === 'EDUCATIONAL' || m === 'EDU') return 'EDUCATIONAL';
     return 'CUT_READY';
   });
-  const [seamAllowanceCm, setSeamAllowanceCm] = useState<SeamAllowanceValue>(1.5);
+  const [seamAllowanceCm, setSeamAllowanceCm] = useState<SeamAllowanceValue>(() =>
+    parseSeamAllowance(querySeam, 1.5)
+  );
   const [separatePieces, setSeparatePieces] = useState<boolean>(true);
   const [showA4Tiling, setShowA4Tiling] = useState<boolean>(false);
 

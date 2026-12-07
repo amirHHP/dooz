@@ -60,6 +60,13 @@ export interface MatchingMarketplacePattern {
   similarityScore: number;
 }
 
+export interface GarmentStudioParams {
+  blockType: "BODICE" | "SKIRT" | "SLEEVE" | "TROUSER";
+  method: "MULLER" | "METRIC" | "GRLAWEIN";
+  fitPreference: "TIGHT" | "CLASSIC" | "LOOSE";
+  seamAllowanceCm: number;
+}
+
 export interface GarmentAnalysis {
   silhouette: GarmentSilhouette;
   neckline: GarmentNeckline;
@@ -70,6 +77,7 @@ export interface GarmentAnalysis {
   draftingSteps: GarmentDraftingStep[];
   matchingMarketplacePatterns: MatchingMarketplacePattern[];
   confidenceScore: number;
+  studioParams?: GarmentStudioParams;
 }
 
 export type GarmentPresetKey = "trench_coat" | "evening_gown" | "blouse" | "tailored_trousers";
@@ -420,8 +428,16 @@ export function generateStudioDeepLink(analysis: GarmentAnalysis): string {
   params.set("baseBlock", block);
   params.set(
     "method",
-    analysis.baseBlockRecommendation?.recommendedMethod || "MULLER"
+    analysis.studioParams?.method ||
+      analysis.baseBlockRecommendation?.recommendedMethod ||
+      "MULLER"
   );
+  if (analysis.studioParams?.fitPreference) {
+    params.set("fit", analysis.studioParams.fitPreference);
+  }
+  if (typeof analysis.studioParams?.seamAllowanceCm === "number") {
+    params.set("seam", String(analysis.studioParams.seamAllowanceCm));
+  }
   params.set("preset", "ai-extracted");
   return `/studio?${params.toString()}`;
 }
@@ -458,6 +474,11 @@ export async function analyzeGarmentImage(
     base64?: string;
     mimeType?: string;
     preset?: string;
+  },
+  aiOverrides?: {
+    baseUrl?: string;
+    model?: string;
+    geminiModel?: string;
   }
 ): Promise<{ source: "GEMINI_VISION" | "HEURISTIC_FALLBACK"; result: GarmentAnalysis }> {
   // If no API key provided or empty string, immediately trigger fallback
@@ -480,69 +501,138 @@ export async function analyzeGarmentImage(
     const cleanBase64 = imagePayload.base64.replace(/^data:image\/[a-zA-Z]+;base64,/, "");
     const mimeType = imagePayload.mimeType || "image/jpeg";
 
-    const prompt = `You are a master pattern cutter and tailor specializing in Müller, Metric, and Grlawein drafting systems.
-Analyze the garment in the image and reverse-engineer its pattern construction.
-You MUST output valid, raw JSON conforming strictly to the following TypeScript interface without Markdown backticks:
+    const prompt = `You are a master pattern cutter and tailor specializing in Müller (مولر), Metric (متریک), and Grlawein (گرلاوین) drafting systems.
+Analyze the garment in the attached image and reverse-engineer its sewing pattern construction so it can be drafted in a parametric CAD studio.
+You MUST output ONLY valid, raw JSON (no Markdown backticks, no extra text) conforming strictly to this schema:
 {
-  "silhouette": { "type": string, "persianName": string, "description": string },
+  "silhouette": { "type": "A_LINE | STRAIGHT | HOURGLASS | OVERSIZED | EMPIRE | MERMAID", "persianName": string, "description": string },
   "neckline": { "type": string, "collarType": string, "facingWidthCm": number, "instructions": string },
-  "sleeves": { "type": string, "persianName": string, "capHeightAdjustment": string, "cuffType": string },
+  "sleeves": { "type": "SET_IN | RAGLAN | KIMONO | BISHOP | PUFF | SLEEVELESS", "persianName": string, "capHeightAdjustment": string, "cuffType": string },
   "dartsAndPleats": { "frontDarts": string[], "backDarts": string[], "pleatsOrGathers": string, "princessSeam": boolean, "waistSuppression": string },
   "fabricRecommendations": { "primaryFabrics": string[], "requiredStretch": "NONE"|"LOW"|"MEDIUM"|"HIGH", "estimatedLengthMeters150cm": number, "estimatedLengthMeters110cm": number, "liningRequired": boolean },
   "baseBlockRecommendation": { "baseBlock": "FITTED_BODICE"|"SKIRT"|"SLEEVE"|"TROUSER"|"DRESS_COMBO", "recommendedMethod": "MULLER"|"METRIC"|"GRLAWEIN"|"UNIVERSAL", "rationale": string },
   "draftingSteps": [ { "stepNumber": number, "title": string, "description": string, "modifications": string[] } ],
-  "matchingMarketplacePatterns": [ { "id": string, "title": string, "slug": string, "similarityScore": number } ],
-  "confidenceScore": number
+  "matchingMarketplacePatterns": [],
+  "confidenceScore": number,
+  "studioParams": {
+    "blockType": "BODICE"|"SKIRT"|"SLEEVE"|"TROUSER",
+    "method": "MULLER"|"METRIC"|"GRLAWEIN",
+    "fitPreference": "TIGHT"|"CLASSIC"|"LOOSE",
+    "seamAllowanceCm": 1.5
+  }
 }
-Ensure all descriptions, titles, and tailoring terminology are in authentic Persian (فارسی تخصصی خیاطی).`;
+Rules:
+- Ensure all descriptions, titles, and tailoring terminology are in authentic Persian (فارسی تخصصی خیاطی).
+- Choose "MULLER" for tailored coats/trousers/blouses, "GRLAWEIN" for fitted evening wear/bodices, and "METRIC" for casual/shirt blocks.
+- Keep "matchingMarketplacePatterns" as an empty array [] (never invent fake pattern IDs).
+- confidenceScore must be a number between 0.5 and 0.99.`;
 
-    const requestBody = {
-      contents: [
-        {
-          parts: [
-            { text: prompt },
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 60000); // 60s timeout for reasoning/vision models
+
+    const baseUrl = (aiOverrides?.baseUrl !== undefined ? aiOverrides.baseUrl : process.env.AI_BASE_URL)?.trim();
+    let rawText: string | undefined;
+
+    if (baseUrl) {
+      const model =
+        (aiOverrides?.model !== undefined ? aiOverrides.model : process.env.AI_MODEL)?.trim() ||
+        "deepseek/deepseek-v4.1-flash-1017-free";
+      const endpoint = `${baseUrl.replace(/\/$/, "")}/chat/completions`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey.trim()}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          response_format: { type: "json_object" },
+          messages: [
             {
-              inline_data: {
-                mime_type: mimeType,
-                data: cleanBase64,
-              },
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                {
+                  type: "image_url",
+                  image_url: { url: `data:${mimeType};base64,${cleanBase64}` },
+                },
+              ],
             },
           ],
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        console.warn(`[Dooz AI] OpenAI-compatible API (${model}) returned status ${res.status}: ${errBody.slice(0, 200)}. Falling back to heuristic engine.`);
+        return {
+          source: "HEURISTIC_FALLBACK",
+          result: generateHeuristicFallback(imagePayload.preset || "trench_coat"),
+        };
+      }
+
+      const json = await res.json();
+      rawText = json.choices?.[0]?.message?.content;
+    } else {
+      const requestBody = {
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              {
+                inline_data: {
+                  mime_type: mimeType,
+                  data: cleanBase64,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+          response_mime_type: "application/json",
         },
-      ],
-      generationConfig: {
-        temperature: 0.2,
-        response_mime_type: "application/json",
-      },
-    };
-
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey.trim()}`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000); // 8s timeout
-
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(requestBody),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-
-    if (!res.ok) {
-      console.warn(`[Dooz AI] Gemini Vision API returned status ${res.status}. Falling back to heuristic engine.`);
-      return {
-        source: "HEURISTIC_FALLBACK",
-        result: generateHeuristicFallback(imagePayload.preset || "trench_coat"),
       };
+
+      const model =
+        (aiOverrides?.geminiModel !== undefined ? aiOverrides.geminiModel : process.env.GEMINI_MODEL)?.trim() ||
+        "gemini-4-hydrogen";
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey.trim()}`;
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        console.warn(`[Dooz AI] Gemini Vision API (${model}) returned status ${res.status}: ${errBody.slice(0, 200)}. Falling back to heuristic engine.`);
+        return {
+          source: "HEURISTIC_FALLBACK",
+          result: generateHeuristicFallback(imagePayload.preset || "trench_coat"),
+        };
+      }
+
+      const json = await res.json();
+      rawText = json.candidates?.[0]?.content?.parts?.[0]?.text;
     }
 
-    const json = await res.json();
-    const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!rawText) {
-      throw new Error("Empty response parts from Gemini Vision");
+      throw new Error("Empty response parts from AI Vision");
     }
 
-    const parsed = JSON.parse(rawText);
+    const cleanedJson = rawText
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "");
+    const parsed = JSON.parse(cleanedJson);
     const validation = validateGarmentAnalysis(parsed);
     if (!validation.valid) {
       console.warn(`[Dooz AI] Gemini Vision output failed schema validation (${validation.error}). Falling back.`);

@@ -24,7 +24,10 @@ import {
 } from "lucide-react";
 
 function buildStudioDeepLink(analysis: GarmentAnalysis): string {
-  const rawBlock = analysis.baseBlockRecommendation?.baseBlock || "FITTED_BODICE";
+  const rawBlock =
+    analysis.studioParams?.blockType ||
+    analysis.baseBlockRecommendation?.baseBlock ||
+    "FITTED_BODICE";
   const blockMap: Record<string, string> = {
     FITTED_BODICE: "BODICE",
     DRESS_COMBO: "BODICE",
@@ -35,7 +38,10 @@ function buildStudioDeepLink(analysis: GarmentAnalysis): string {
   };
   const block = blockMap[rawBlock] || "BODICE";
 
-  const rawMethod = analysis.baseBlockRecommendation?.recommendedMethod || "MULLER";
+  const rawMethod =
+    analysis.studioParams?.method ||
+    analysis.baseBlockRecommendation?.recommendedMethod ||
+    "MULLER";
   const method = ["MULLER", "METRIC", "GRLAWEIN"].includes(rawMethod)
     ? rawMethod
     : "MULLER";
@@ -45,6 +51,14 @@ function buildStudioDeepLink(analysis: GarmentAnalysis): string {
     method,
     preset: "ai-extracted",
   });
+
+  if (analysis.studioParams?.fitPreference) {
+    params.set("fit", analysis.studioParams.fitPreference);
+  }
+  if (typeof analysis.studioParams?.seamAllowanceCm === "number") {
+    params.set("seam", String(analysis.studioParams.seamAllowanceCm));
+  }
+
   return `/studio?${params.toString()}`;
 }
 

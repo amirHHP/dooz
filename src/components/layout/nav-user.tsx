@@ -12,6 +12,7 @@ import {
   Coins,
   BookOpen,
   Ruler,
+  ShieldCheck,
 } from "lucide-react";
 
 export function NavUser() {
@@ -128,6 +129,17 @@ export function NavUser() {
               >
                 <Coins className="h-4 w-4 text-amber-500" />
                 <span>کیف پول و تسویه حساب</span>
+              </Link>
+            )}
+
+            {role === "ADMIN" && (
+              <Link
+                href="/admin"
+                onClick={() => setIsOpen(false)}
+                className="flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-950/30 transition-colors"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                <span>پنل مدیریت (ادمین)</span>
               </Link>
             )}
           </div>

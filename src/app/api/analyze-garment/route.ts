@@ -5,6 +5,7 @@ import {
   validateUploadPayload,
   PRESET_ANALYSES,
 } from "@/lib/ai-garment";
+import { getAiConfig } from "@/lib/ai-config";
 
 export async function GET() {
   return NextResponse.json({
@@ -84,12 +85,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    const analysis = await analyzeGarmentImage(apiKey, {
-      base64,
-      mimeType,
-      preset,
-    });
+    const aiConfig = await getAiConfig();
+    const analysis = await analyzeGarmentImage(
+      aiConfig.apiKey,
+      {
+        base64,
+        mimeType,
+        preset,
+      },
+      {
+        baseUrl: aiConfig.baseUrl,
+        model: aiConfig.model,
+        geminiModel: aiConfig.geminiModel,
+      }
+    );
 
     return NextResponse.json({
       success: true,

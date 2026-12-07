@@ -85,6 +85,7 @@ model User {
   phone           String?             @unique
   passwordHash    String?
   role            Role                @default(USER)
+  isActive        Boolean             @default(true)
   avatar          String?
   bio             String?
   shebaNumber     String?
@@ -323,4 +324,10 @@ model SavedDraft {
 
   @@index([userId])
   @@index([clientId])
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }
