@@ -35,42 +35,70 @@ export const GRADING_COLOR_MAP: Record<string, string> = {
   '50': '#0f172a', // slate-900
 };
 
+export interface GradingRuleRow {
+  key: string;
+  labelFa: string;
+  deltaCmPerStep: number;
+}
+
+export function getGradingRulesTable(girthStepCm = 4): GradingRuleRow[] {
+  const g = Math.max(2, Math.min(8, Number(girthStepCm) || 4));
+  const r = g / 4;
+  return [
+    { key: 'bust', labelFa: 'دور سینه', deltaCmPerStep: Number(g.toFixed(1)) },
+    { key: 'waist', labelFa: 'دور کمر', deltaCmPerStep: Number(g.toFixed(1)) },
+    { key: 'hip', labelFa: 'دور باسن', deltaCmPerStep: Number(g.toFixed(1)) },
+    { key: 'acrossBack', labelFa: 'کارور پشت', deltaCmPerStep: Number((1.0 * r).toFixed(1)) },
+    { key: 'acrossFront', labelFa: 'کارور جلو', deltaCmPerStep: Number((1.3 * r).toFixed(1)) },
+    { key: 'shoulder', labelFa: 'سرشانه', deltaCmPerStep: Number((0.4 * r).toFixed(1)) },
+    { key: 'armCirc', labelFa: 'دور بازو', deltaCmPerStep: Number((1.4 * r).toFixed(1)) },
+    { key: 'backLength', labelFa: 'قد بالاتنه', deltaCmPerStep: Number((0.5 * r).toFixed(1)) },
+  ];
+}
+
 export function gradeMeasurementsForSize(
   baseMeasurements: Record<string, number>,
   baseSizeNum: number,
-  targetSizeNum: number
+  targetSizeNum: number,
+  girthStepCm = 4
 ): Record<string, number> {
-  const step = (targetSizeNum - baseSizeNum) / 2; // 1 step = 2 EU size numbers (4cm girth)
+  const step = (targetSizeNum - baseSizeNum) / 2; // 1 step = 2 EU size numbers
   if (step === 0) return { ...baseMeasurements };
 
-  const scale = (key: string, fallback: number, deltaPerStep: number, minVal: number) =>
-    Math.max(minVal, Number(((baseMeasurements[key] ?? fallback) + step * deltaPerStep).toFixed(1)));
+  const g = Math.max(2, Math.min(8, Number(girthStepCm) || 4));
+  const ratio = g / 4;
 
-  const waist = scale('waist', 70, 4.0, 50);
-  const hip = Math.max(waist + 4, scale('hip', 94, 4.0, 72));
+  const scale = (key: string, fallback: number, deltaPerStep: number, minVal: number) =>
+    Math.max(
+      minVal,
+      Number(((baseMeasurements[key] ?? fallback) + step * deltaPerStep).toFixed(1))
+    );
+
+  const waist = scale('waist', 70, g, 50);
+  const hip = Math.max(waist + 4, scale('hip', 94, g, 72));
 
   return {
     ...baseMeasurements,
-    bust: scale('bust', 88, 4.0, 68),
+    bust: scale('bust', 88, g, 68),
     waist,
     hip,
-    hipDepth: scale('hipDepth', 20, 0.5, 16),
-    skirtLength: scale('skirtLength', 65, 0.5, 35),
-    backLength: scale('backLength', 41, 0.5, 33),
-    frontLength: scale('frontLength', 43.5, 0.8, 34),
-    acrossBack: scale('acrossBack', 34.5, 1.0, 27),
-    acrossFront: scale('acrossFront', 32, 1.3, 25),
-    neck: scale('neck', 36, 1.0, 29),
-    shoulder: scale('shoulder', 12.5, 0.4, 9),
-    bustHeight: scale('bustHeight', 26.5, 0.8, 20),
-    bustSpan: scale('bustSpan', 18.5, 0.7, 14),
-    sleeveLength: scale('sleeveLength', 58, 0.5, 40),
-    armCirc: scale('armCirc', 27.5, 1.4, 20),
-    wristCirc: scale('wristCirc', 16, 0.5, 13),
-    trouserLength: scale('trouserLength', 102, 0.8, 75),
-    crotchDepth: scale('crotchDepth', 26, 0.6, 20),
-    kneeWidth: scale('kneeWidth', 22, 0.5, 18),
-    hemWidth: scale('hemWidth', 20, 0.4, 16),
+    hipDepth: scale('hipDepth', 20, 0.5 * ratio, 16),
+    skirtLength: scale('skirtLength', 65, 0.5 * ratio, 35),
+    backLength: scale('backLength', 41, 0.5 * ratio, 33),
+    frontLength: scale('frontLength', 43.5, 0.8 * ratio, 34),
+    acrossBack: scale('acrossBack', 34.5, 1.0 * ratio, 27),
+    acrossFront: scale('acrossFront', 32, 1.3 * ratio, 25),
+    neck: scale('neck', 36, 1.0 * ratio, 29),
+    shoulder: scale('shoulder', 12.5, 0.4 * ratio, 9),
+    bustHeight: scale('bustHeight', 26.5, 0.8 * ratio, 20),
+    bustSpan: scale('bustSpan', 18.5, 0.7 * ratio, 14),
+    sleeveLength: scale('sleeveLength', 58, 0.5 * ratio, 40),
+    armCirc: scale('armCirc', 27.5, 1.4 * ratio, 20),
+    wristCirc: scale('wristCirc', 16, 0.5 * ratio, 13),
+    trouserLength: scale('trouserLength', 102, 0.8 * ratio, 75),
+    crotchDepth: scale('crotchDepth', 26, 0.6 * ratio, 20),
+    kneeWidth: scale('kneeWidth', 22, 0.5 * ratio, 18),
+    hemWidth: scale('hemWidth', 20, 0.4 * ratio, 16),
   };
 }
 
@@ -85,6 +113,7 @@ export function computeGradingNest(params: {
   separatePieces?: boolean;
   modifications?: PatternModifications;
   sizes?: string[];
+  girthStepCm?: number;
 }): GradedSizeLayer[] {
   const sizes = params.sizes ?? [...DEFAULT_GRADING_SIZES];
   const parsedBase = Number(params.baseSizeLabel);
@@ -102,7 +131,8 @@ export function computeGradingNest(params: {
       const gradedMeas = gradeMeasurementsForSize(
         params.baseMeasurements,
         inferredBaseNum,
-        targetNum
+        targetNum,
+        params.girthStepCm ?? 4
       );
       const draft = draftPattern({
         blockType: params.blockType,

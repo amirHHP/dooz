@@ -6,6 +6,7 @@
 
 import type {
   BlockType,
+  ComponentAddonType,
   DartTransferTarget,
   DraftingMethod,
   FitPreference,
@@ -13,6 +14,7 @@ import type {
   PatternModifications,
 } from '@/types/drafting';
 import { hasActiveModifications } from './modifications';
+import { VALID_ADDON_IDS } from './components';
 
 export const STUDIO_TRANSFER_STORAGE_KEY = 'dooz_studio_publish_payload_v1';
 
@@ -64,6 +66,17 @@ export function sanitizeModifications(raw: unknown): PatternModifications | unde
     const n = Number(obj.lengthDeltaCm);
     if (Number.isFinite(n)) out.lengthDeltaCm = Math.max(-15, Math.min(30, n));
   }
+  if (Array.isArray(obj.addons)) {
+    const valid = Array.from(
+      new Set(
+        obj.addons.filter(
+          (item): item is ComponentAddonType =>
+            typeof item === 'string' && VALID_ADDON_IDS.has(item as ComponentAddonType)
+        )
+      )
+    );
+    if (valid.length > 0) out.addons = valid;
+  }
 
   return hasActiveModifications(out) ? out : undefined;
 }
@@ -107,6 +120,9 @@ export function summarizeModificationsFa(mods?: PatternModifications): string[] 
   }
   if (mods.lengthDeltaCm && mods.lengthDeltaCm !== 0) {
     tags.push(`تغییر قد ${mods.lengthDeltaCm > 0 ? '+' : ''}${mods.lengthDeltaCm} سم`);
+  }
+  if (Array.isArray(mods.addons) && mods.addons.length > 0) {
+    tags.push(`+${mods.addons.length} قطعه تکمیلی`);
   }
   return tags;
 }

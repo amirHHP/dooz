@@ -19,6 +19,7 @@ export * from './nesting';
 export * from './studio-transfer';
 export * from './grading';
 export * from './seam-check';
+export * from './components';
 
 import { ParametricInput, PatternGeometry } from '@/types/drafting';
 import { computeSeamAllowanceContours } from './geometry';
@@ -116,7 +117,7 @@ export function draftPattern(input: ParametricInput): PatternGeometry {
   };
 
   if (hasActiveModifications(modifications)) {
-    resultPayload = applyPatternModifications(resultPayload, modifications);
+    resultPayload = applyPatternModifications(resultPayload, modifications, measurements as Record<string, number>);
   }
 
   return {

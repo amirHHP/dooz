@@ -12,9 +12,13 @@ import {
   Grid3X3,
   Info,
   X,
+  Ruler,
+  Move,
+  Hand,
+  RotateCcw,
 } from 'lucide-react';
 import { calculateA4Tiling, computePatternBounds, sampleSvgPath } from '@/lib/drafting';
-import type { GradedSizeLayer } from '@/lib/drafting/grading';
+import { getGradingRulesTable, type GradedSizeLayer } from '@/lib/drafting/grading';
 import { PatternGeometry } from '@/types/drafting';
 import { toPersianDigits } from '@/lib/format';
 import { resolvePointLabel, StudioMode } from './constants';
@@ -31,6 +35,8 @@ export interface StudioCanvasProps {
   showGradingNest?: boolean;
   onToggleGradingNest?: () => void;
   gradingLayers?: GradedSizeLayer[];
+  gradingGirthStepCm?: number;
+  onChangeGradingGirthStep?: (stepCm: number) => void;
 }
 
 type InspectedItem =
@@ -87,12 +93,32 @@ export function StudioCanvas({
   showGradingNest = false,
   onToggleGradingNest,
   gradingLayers = [],
+  gradingGirthStepCm = 4,
+  onChangeGradingGirthStep,
 }: StudioCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 820, height: 600 });
   const [zoom, setZoom] = useState(1.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+
+  // Interactive CAD Tool Mode: PAN / MEASURE (2-pt snap ruler) / MOVE_PIECE
+  const [canvasTool, setCanvasTool] = useState<'PAN' | 'MEASURE' | 'MOVE_PIECE'>('PAN');
+  const [measureA, setMeasureA] = useState<{ x: number; y: number; snapped?: boolean } | null>(null);
+  const [measureB, setMeasureB] = useState<{ x: number; y: number; snapped?: boolean } | null>(null);
+  const [measurePinned, setMeasurePinned] = useState(false);
+  const [snapPreview, setSnapPreview] = useState<{ x: number; y: number } | null>(null);
+  const [pieceOffsets, setPieceOffsets] = useState<Record<number, { dx: number; dy: number }>>({});
+  const [showGradingTable, setShowGradingTable] = useState(false);
+  const pieceDragRef = useRef<{
+    idx: number;
+    startClientX: number;
+    startClientY: number;
+    startDx: number;
+    startDy: number;
+    mmPerPx: number;
+  } | null>(null);
 
   const dragRef = useRef<{
     pointerId: number;
@@ -155,10 +181,14 @@ export function StudioCanvas({
     setPan({ x: 0, y: 0 });
   }, []);
 
-  // Reset inspector selection when block or mode changes
+  // Reset inspector selection & piece offsets when block or mode changes
   useEffect(() => {
     setPinnedItem(null);
     setHoveredItem(null);
+    setPieceOffsets({});
+    setMeasureA(null);
+    setMeasureB(null);
+    setMeasurePinned(false);
   }, [draftResult?.blockType, studioMode]);
 
   const points = draftResult?.points || {};
@@ -218,9 +248,83 @@ export function StudioCanvas({
   const strokeUnit = Math.max(0.55, Math.min(2.4, uiScale));
   const labelFontSize = Math.max(2.6, Math.min(24, 10.5 * uiScale));
 
-  // Pointer/Touch friendly pan handlers
+  // Convert screen client coordinates into SVG pattern space (mm)
+  const clientToSvgMm = useCallback(
+    (clientX: number, clientY: number) => {
+      const svg = svgRef.current;
+      if (!svg) return { x: 0, y: 0, scale: 1 };
+      const rect = svg.getBoundingClientRect();
+      const scale = Math.min(rect.width / vbW, rect.height / vbH);
+      const ox = (rect.width - vbW * scale) / 2;
+      const oy = (rect.height - vbH * scale) / 2;
+      return {
+        x: vbX + (clientX - rect.left - ox) / Math.max(0.01, scale),
+        y: vbY + (clientY - rect.top - oy) / Math.max(0.01, scale),
+        scale,
+      };
+    },
+    [vbX, vbY, vbW, vbH]
+  );
+
+  // Collect snap candidate vertices from points + contour endpoints
+  const snapVertices = useMemo(() => {
+    const verts: Array<{ x: number; y: number }> = [];
+    for (const pt of Object.values(points)) {
+      if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+        verts.push({ x: pt.x, y: pt.y });
+      }
+    }
+    if (Array.isArray(draftResult?.contours)) {
+      for (const c of draftResult.contours) {
+        const sampled = sampleSvgPath(c, 4).points;
+        for (const p of sampled) verts.push(p);
+      }
+    }
+    return verts;
+  }, [points, draftResult?.contours]);
+
+  const snapPointToVertex = useCallback(
+    (x: number, y: number, scale: number) => {
+      const tolMm = 16 / Math.max(0.05, scale);
+      let best: { x: number; y: number } | null = null;
+      let bestDist = tolMm;
+      for (const v of snapVertices) {
+        const d = Math.hypot(v.x - x, v.y - y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = v;
+        }
+      }
+      if (best) return { x: best.x, y: best.y, snapped: true };
+      return { x, y, snapped: false };
+    },
+    [snapVertices]
+  );
+
+  const hasPieceOffsets = Object.keys(pieceOffsets).length > 0;
+
+  // Pointer/Touch friendly pan + measure + piece-move handlers
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
+
+    if (canvasTool === 'MEASURE') {
+      const raw = clientToSvgMm(e.clientX, e.clientY);
+      const snapped = snapPointToVertex(raw.x, raw.y, raw.scale);
+      if (!measureA || measurePinned) {
+        setMeasureA(snapped);
+        setMeasureB(snapped);
+        setMeasurePinned(false);
+      } else {
+        setMeasureB(snapped);
+        setMeasurePinned(true);
+      }
+      return;
+    }
+
+    if (canvasTool === 'MOVE_PIECE') {
+      // Piece drags start on individual polygon `<g>`; falling through to empty canvas pans
+    }
+
     dragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -238,6 +342,27 @@ export function StudioCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pieceDragRef.current) {
+      const pd = pieceDragRef.current;
+      const dxMm = (e.clientX - pd.startClientX) * pd.mmPerPx;
+      const dyMm = (e.clientY - pd.startClientY) * pd.mmPerPx;
+      setPieceOffsets((prev) => ({
+        ...prev,
+        [pd.idx]: { dx: pd.startDx + dxMm, dy: pd.startDy + dyMm },
+      }));
+      return;
+    }
+
+    if (canvasTool === 'MEASURE') {
+      const raw = clientToSvgMm(e.clientX, e.clientY);
+      const snapped = snapPointToVertex(raw.x, raw.y, raw.scale);
+      setSnapPreview(snapped.snapped ? { x: snapped.x, y: snapped.y } : null);
+      if (measureA && !measurePinned) {
+        setMeasureB(snapped);
+      }
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     const dxPx = e.clientX - drag.startX;
@@ -255,6 +380,10 @@ export function StudioCanvas({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pieceDragRef.current) {
+      pieceDragRef.current = null;
+      return;
+    }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     const targetEl = e.target as Element | null;
@@ -674,7 +803,11 @@ export function StudioCanvas({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       className={`relative w-full h-[520px] sm:h-[620px] bg-slate-50 dark:bg-slate-950 rounded-2xl border overflow-hidden select-none touch-none shadow-inner ${
-        isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        canvasTool === 'MEASURE'
+          ? 'cursor-crosshair'
+          : isDragging
+          ? 'cursor-grabbing'
+          : 'cursor-grab'
       }`}
     >
       {/* Floating Canvas Controls Toolbar */}
@@ -683,6 +816,66 @@ export function StudioCanvas({
         className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
       >
         <div className="flex flex-wrap items-center gap-1 bg-background/92 backdrop-blur border rounded-xl p-1.5 shadow-md pointer-events-auto">
+          {/* CAD Tool Mode Selector (Pan / Tape Measure / Move Piece) */}
+          <div className="inline-flex items-center rounded-lg bg-muted/70 p-0.5 ml-1">
+            <button
+              type="button"
+              onClick={() => setCanvasTool('PAN')}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                canvasTool === 'PAN'
+                  ? 'bg-background text-primary shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              title="حرکت و مشاهده صفحه"
+            >
+              <Hand className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">نمایش</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCanvasTool('MEASURE');
+                setMeasureA(null);
+                setMeasureB(null);
+                setMeasurePinned(false);
+              }}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                canvasTool === 'MEASURE'
+                  ? 'bg-amber-500 text-white shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              title="خط‌کش / متر دیجیتال با چسبیدن به گره‌ها"
+            >
+              <Ruler className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">متر</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCanvasTool('MOVE_PIECE')}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                canvasTool === 'MOVE_PIECE'
+                  ? 'bg-teal-600 text-white shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              title="جابه‌جایی آزاد هر قطعه روی بوم"
+            >
+              <Move className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">جابه‌جایی</span>
+            </button>
+          </div>
+
+          {hasPieceOffsets && (
+            <button
+              type="button"
+              onClick={() => setPieceOffsets({})}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-teal-300 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-[10px] font-bold"
+              title="بازگرداندن قطعات به جای اولیه"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>تراز</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setZoom((z) => clampZoom(z + 0.25))}
@@ -906,22 +1099,76 @@ export function StudioCanvas({
         )}
       </div>
 
-      {/* Cut-Ready Legend Pill (Bottom Left) */}
+      {/* Grading Nest Legend + Rules Table Controls */}
       {showGradingNest && gradingLayers.length > 0 && (
         <div
           onPointerDown={stopBtnPointer}
-          className="flex flex-wrap absolute bottom-3 left-3 z-20 items-center gap-2 bg-background/95 backdrop-blur border border-indigo-200 dark:border-indigo-800 rounded-xl px-3 py-1.5 shadow-sm text-[10px] font-bold text-foreground pointer-events-auto"
+          className="absolute bottom-3 left-3 z-20 space-y-2 pointer-events-auto max-w-[92vw]"
         >
-          <span className="text-indigo-700 dark:text-indigo-300">سایزبندی روی هم:</span>
-          {gradingLayers.map((layer) => (
-            <span key={layer.size} className="inline-flex items-center gap-1">
-              <span
-                className="inline-block w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: layer.color }}
-              />
-              <span>{toPersianDigits(layer.size)}</span>
-            </span>
-          ))}
+          {showGradingTable && (
+            <div className="rounded-xl border bg-background/95 backdrop-blur p-3 shadow-xl w-64 space-y-2 text-[10px]">
+              <div className="flex items-center justify-between border-b pb-1.5">
+                <span className="font-black text-foreground">جدول قوانین رشد سایز</span>
+                <button
+                  type="button"
+                  onClick={() => setShowGradingTable(false)}
+                  className="p-0.5 hover:bg-muted rounded"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+              {onChangeGradingGirthStep && (
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-muted-foreground font-bold">گام دورها:</span>
+                  <div className="flex gap-1">
+                    {[4, 5, 6].map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => onChangeGradingGirthStep(st)}
+                        className={`px-2 py-0.5 rounded-md border font-bold ${
+                          gradingGirthStepCm === st
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-muted text-foreground'
+                        }`}
+                      >
+                        +{toPersianDigits(st)}cm
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="divide-y">
+                {getGradingRulesTable(gradingGirthStepCm).map((row) => (
+                  <div key={row.key} className="flex items-center justify-between py-1">
+                    <span className="text-foreground font-medium">{row.labelFa}</span>
+                    <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300" dir="ltr">
+                      +{row.deltaCmPerStep.toFixed(1)} cm
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2 bg-background/95 backdrop-blur border border-indigo-200 dark:border-indigo-800 rounded-xl px-3 py-1.5 shadow-sm text-[10px] font-bold text-foreground">
+            <span className="text-indigo-700 dark:text-indigo-300">سایزبندی روی هم:</span>
+            {gradingLayers.map((layer) => (
+              <span key={layer.size} className="inline-flex items-center gap-1">
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full"
+                  style={{ backgroundColor: layer.color }}
+                />
+                <span>{toPersianDigits(layer.size)}</span>
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={() => setShowGradingTable((v) => !v)}
+              className="mr-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100"
+            >
+              {showGradingTable ? 'بستن جدول' : 'جدول رشد'}
+            </button>
+          </div>
         </div>
       )}
       {!showGradingNest && isCutReady && (
@@ -952,6 +1199,7 @@ export function StudioCanvas({
 
       {/* SVG Canvas Viewport */}
       <svg
+        ref={svgRef}
         className="w-full h-full"
         viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
         preserveAspectRatio="xMidYMid meet"
@@ -1289,17 +1537,21 @@ export function StudioCanvas({
           draftResult.seamAllowanceContours.length > 0 &&
           (isCutReady || showAll || isFinalStep) && (
             <g id="layer-seam-allowance">
-              {draftResult.seamAllowanceContours.map((cmd, idx) => (
-                <path
-                  key={`sa-${idx}`}
-                  d={cmd}
-                  stroke="#E11D48"
-                  strokeWidth={(isCutReady ? 1.3 : 0.9) * strokeUnit}
-                  strokeDasharray={`${5 * strokeUnit},${3.5 * strokeUnit}`}
-                  fill="none"
-                  opacity={isCutReady ? 0.95 : 0.65}
-                />
-              ))}
+              {draftResult.seamAllowanceContours.map((cmd, idx) => {
+                const off = pieceOffsets[idx] || { dx: 0, dy: 0 };
+                return (
+                  <path
+                    key={`sa-${idx}`}
+                    d={cmd}
+                    transform={off.dx || off.dy ? `translate(${off.dx}, ${off.dy})` : undefined}
+                    stroke="#E11D48"
+                    strokeWidth={(isCutReady ? 1.3 : 0.9) * strokeUnit}
+                    strokeDasharray={`${5 * strokeUnit},${3.5 * strokeUnit}`}
+                    fill="none"
+                    opacity={isCutReady ? 0.95 : 0.65}
+                  />
+                );
+              })}
             </g>
           )}
 
@@ -1323,19 +1575,42 @@ export function StudioCanvas({
           </g>
         )}
 
-        {/* Layer 2: Pattern Cut Contours */}
+        {/* Layer 2: Pattern Cut Contours (individually draggable in MOVE_PIECE mode) */}
         <g id="layer-pattern-cut-outline">
           {draftResult.contours?.map((cmd, i) => {
             const shouldRenderFull = isCutReady || showAll || isFinalStep;
+            const off = pieceOffsets[i] || { dx: 0, dy: 0 };
             return (
               <path
                 key={i}
                 d={cmd}
-                stroke="#0F172A"
+                transform={off.dx || off.dy ? `translate(${off.dx}, ${off.dy})` : undefined}
+                onPointerDown={
+                  canvasTool === 'MOVE_PIECE'
+                    ? (e) => {
+                        e.stopPropagation();
+                        const svg = svgRef.current;
+                        const rect = svg?.getBoundingClientRect();
+                        const scale = rect ? Math.min(rect.width / vbW, rect.height / vbH) : 1;
+                        pieceDragRef.current = {
+                          idx: i,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          startDx: off.dx,
+                          startDy: off.dy,
+                          mmPerPx: 1 / Math.max(0.01, scale),
+                        };
+                      }
+                    : undefined
+                }
+                className={canvasTool === 'MOVE_PIECE' ? 'cursor-move' : undefined}
+                stroke={canvasTool === 'MOVE_PIECE' ? '#0f766e' : '#0F172A'}
                 strokeWidth={(shouldRenderFull ? 1.7 : 0.95) * strokeUnit}
                 strokeDasharray={shouldRenderFull ? 'none' : '4,4'}
                 fill={
-                  isCutReady
+                  canvasTool === 'MOVE_PIECE'
+                    ? 'rgba(20, 184, 166, 0.08)'
+                    : isCutReady
                     ? 'rgba(255, 255, 255, 0.72)'
                     : shouldRenderFull
                     ? 'rgba(248, 250, 252, 0.45)'
@@ -1634,6 +1909,69 @@ export function StudioCanvas({
               </g>
             );
           })}
+
+        {/* Layer 11: Interactive Two-Point CAD Tape Measure Overlay */}
+        {canvasTool === 'MEASURE' && snapPreview && (
+          <circle
+            cx={snapPreview.x}
+            cy={snapPreview.y}
+            r={6 * uiScale}
+            fill="none"
+            stroke="#10b981"
+            strokeWidth={1.6 * strokeUnit}
+            className="pointer-events-none"
+          />
+        )}
+        {canvasTool === 'MEASURE' && measureA && measureB && (
+          <g id="layer-tape-measure" className="pointer-events-none">
+            <line
+              x1={measureA.x}
+              y1={measureA.y}
+              x2={measureB.x}
+              y2={measureB.y}
+              stroke="#d97706"
+              strokeWidth={1.8 * strokeUnit}
+              strokeDasharray="6 3"
+            />
+            <circle cx={measureA.x} cy={measureA.y} r={3.5 * uiScale} fill="#d97706" />
+            <circle cx={measureB.x} cy={measureB.y} r={3.5 * uiScale} fill="#d97706" />
+            {(() => {
+              const dx = measureB.x - measureA.x;
+              const dy = measureB.y - measureA.y;
+              const distCm = Math.hypot(dx, dy) / 10;
+              const angle = Math.abs((Math.atan2(dy, dx) * 180) / Math.PI);
+              const mx = (measureA.x + measureB.x) / 2;
+              const my = (measureA.y + measureB.y) / 2 - 14 * uiScale;
+              return (
+                <g transform={`translate(${mx}, ${my})`}>
+                  <rect
+                    x={-54 * uiScale}
+                    y={-11 * uiScale}
+                    width={108 * uiScale}
+                    height={22 * uiScale}
+                    rx={5 * uiScale}
+                    fill="#1e293b"
+                    stroke="#f59e0b"
+                    strokeWidth={0.8 * strokeUnit}
+                  />
+                  <text
+                    x={0}
+                    y={0}
+                    fill="#fbbf24"
+                    fontSize={8.5 * uiScale}
+                    fontWeight="800"
+                    fontFamily="Vazirmatn, sans-serif"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    direction="ltr"
+                  >
+                    {distCm.toFixed(1)} cm · {angle.toFixed(0)}°
+                  </text>
+                </g>
+              );
+            })()}
+          </g>
+        )}
       </svg>
     </div>
   );

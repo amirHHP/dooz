@@ -23,6 +23,7 @@ import {
   parseSvgPath,
   Point2D,
 } from './geometry';
+import { buildAddonPieces } from './components';
 
 const PANEL_GAP_MM = 45;
 
@@ -35,7 +36,8 @@ export function hasActiveModifications(mods?: PatternModifications): boolean {
       (mods.dartTransfer && mods.dartTransfer !== 'SHOULDER') ||
       mods.princessSeam === true ||
       (mods.hemFlareCm && mods.hemFlareCm > 0) ||
-      (mods.lengthDeltaCm && mods.lengthDeltaCm !== 0)
+      (mods.lengthDeltaCm && mods.lengthDeltaCm !== 0) ||
+      (Array.isArray(mods.addons) && mods.addons.length > 0)
   );
 }
 
@@ -200,7 +202,8 @@ const DART_TRANSFER_LABEL_FA: Record<DartTransferTarget, string> = {
 
 export function applyPatternModifications(
   baseResult: any,
-  mods?: PatternModifications
+  mods?: PatternModifications,
+  measurements: Record<string, number> = {}
 ): any {
   if (!hasActiveModifications(mods)) {
     return baseResult;
@@ -731,6 +734,37 @@ export function applyPatternModifications(
       },
       elements: blockType === 'SKIRT' ? ['sideHem'] : [],
     });
+  }
+
+  // ------------------------------------------------------------------
+  // 4. Companion Component Add-ons (Collar, Waistband, Cuff, Pocket)
+  // ------------------------------------------------------------------
+  if (Array.isArray(m.addons) && m.addons.length > 0) {
+    const preAddonBounds = computePatternBounds({ contours });
+    const baseLabels =
+      pieceLabels ??
+      (blockType === 'BODICE'
+        ? ['بالاتنه پشت', 'بالاتنه پیش']
+        : blockType === 'SKIRT'
+        ? ['پشت دامن', 'پیش دامن']
+        : blockType === 'TROUSER'
+        ? ['پیش شلوار', 'پشت شلوار']
+        : ['آستین']);
+
+    const generated = buildAddonPieces(
+      preAddonBounds.maxX + 60,
+      Math.max(0, preAddonBounds.minY + 10),
+      measurements,
+      m.addons,
+      nextStepIdx()
+    );
+    if (generated.contours.length > 0) {
+      contours = [...contours, ...generated.contours];
+      pieceLabels = [...baseLabels.slice(0, contours.length - generated.contours.length), ...generated.labels];
+      grainlines = [...grainlines, ...generated.grainlines];
+      notches = [...notches, ...generated.notches];
+      steps.push(...generated.steps);
+    }
   }
 
   // Recompute seam allowances and bounding box accurately

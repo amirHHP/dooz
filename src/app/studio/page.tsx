@@ -15,6 +15,7 @@ import { SEEDED_PATTERNS } from '@/types/marketplace';
 import {
   draftPattern,
   computeGradingNest,
+  gradeMeasurementsForSize,
   buildStudioToWizardUrl,
   parseModificationsParam,
   STUDIO_TRANSFER_STORAGE_KEY,
@@ -133,6 +134,7 @@ function StudioContent() {
   const [separatePieces, setSeparatePieces] = useState<boolean>(true);
   const [showA4Tiling, setShowA4Tiling] = useState<boolean>(false);
   const [showGradingNest, setShowGradingNest] = useState<boolean>(false);
+  const [gradingGirthStepCm, setGradingGirthStepCm] = useState<number>(4);
   const [projectorOpen, setProjectorOpen] = useState<boolean>(false);
 
   // Undo / Redo History Stack
@@ -777,6 +779,7 @@ function StudioContent() {
       seamAllowanceCm,
       separatePieces: studioMode === 'CUT_READY' ? true : separatePieces,
       modifications,
+      girthStepCm: gradingGirthStepCm,
     });
   }, [
     showGradingNest,
@@ -790,6 +793,52 @@ function StudioContent() {
     studioMode,
     separatePieces,
     modifications,
+    gradingGirthStepCm,
+  ]);
+
+  // Multi-size production drafts for Marker Nesting series (36-38-40 / 38-40-42)
+  const multiSizeDrafts = useMemo(() => {
+    const targetSizes = ['36', '38', '40', '42'];
+    const baseSizeNum = Number(selectedSizePreset);
+    const inferredBase =
+      Number.isFinite(baseSizeNum) && baseSizeNum >= 34 && baseSizeNum <= 52 ? baseSizeNum : 38;
+    const result: Array<{ size: string; draftResult: PatternGeometry }> = [];
+    for (const sz of targetSizes) {
+      try {
+        const gradedMeas = gradeMeasurementsForSize(
+          effectiveMeasurements,
+          inferredBase,
+          Number(sz),
+          gradingGirthStepCm
+        );
+        result.push({
+          size: sz,
+          draftResult: draftPattern({
+            blockType,
+            method,
+            fitPreference,
+            measurements: gradedMeas,
+            postureAdjustments: posture,
+            seamAllowanceCm,
+            separatePieces: true,
+            modifications,
+          }),
+        });
+      } catch {
+        // Skip invalid size gracefully
+      }
+    }
+    return result;
+  }, [
+    blockType,
+    method,
+    fitPreference,
+    effectiveMeasurements,
+    selectedSizePreset,
+    posture,
+    seamAllowanceCm,
+    modifications,
+    gradingGirthStepCm,
   ]);
 
   const publishHref = buildStudioToWizardUrl({
@@ -1236,6 +1285,8 @@ function StudioContent() {
             showGradingNest={showGradingNest}
             onToggleGradingNest={() => setShowGradingNest((prev) => !prev)}
             gradingLayers={gradingLayers}
+            gradingGirthStepCm={gradingGirthStepCm}
+            onChangeGradingGirthStep={setGradingGirthStepCm}
           />
 
           <StudioTimelinePlayer
@@ -1274,6 +1325,7 @@ function StudioContent() {
           selectedSizePreset={selectedSizePreset}
           onApplySizePreset={handleApplySizePreset}
           draftResult={draftResult}
+          multiSizeDrafts={multiSizeDrafts}
           showA4Tiling={showA4Tiling}
           onToggleA4Tiling={() => setShowA4Tiling((prev) => !prev)}
           onOpenProjector={() => setProjectorOpen(true)}

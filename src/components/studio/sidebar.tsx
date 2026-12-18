@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import {
   BlockType,
+  ComponentAddonType,
   DartTransferTarget,
   DraftingMethod,
   FitPreference,
@@ -17,6 +18,7 @@ import {
   calculateA4Tiling,
   computePatternBounds,
   computeSeamChecks,
+  COMPONENT_ADDON_CATALOG,
   hasActiveModifications,
 } from '@/lib/drafting';
 import { MarkerLayoutViewer } from '@/components/marketplace/marker-layout-viewer';
@@ -76,6 +78,15 @@ export interface StudioSidebarProps {
   selectedSizePreset: string | null;
   onApplySizePreset: (preset: IranianSizePreset) => void;
   draftResult: PatternGeometry;
+  multiSizeDrafts?: Array<{
+    size: string;
+    draftResult: {
+      blockType?: string;
+      contours?: string[];
+      seamAllowanceContours?: string[];
+      pieceLabels?: string[];
+    };
+  }>;
   showA4Tiling: boolean;
   onToggleA4Tiling: () => void;
   onOpenProjector: () => void;
@@ -203,6 +214,7 @@ export function StudioSidebar({
   selectedSizePreset,
   onApplySizePreset,
   draftResult,
+  multiSizeDrafts,
   showA4Tiling,
   onToggleA4Tiling,
   onOpenProjector,
@@ -836,6 +848,59 @@ export function StudioSidebar({
               <span>بلندتر (+۳۰ سم)</span>
             </div>
           </div>
+
+          {/* Garment Component Add-ons (Collar, Waistband, Cuff, Pocket) */}
+          <div className="space-y-2 pt-2 border-t">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-foreground">قطعه‌سازهای تکمیلی الگو</label>
+              <span className="text-[10px] text-muted-foreground">
+                همراه با زاپاس و چیدمان طاقه
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {COMPONENT_ADDON_CATALOG.filter((c) => c.suitableBlocks.includes(blockType)).map(
+                (addon) => {
+                  const selected = (modifications.addons || []).includes(addon.id);
+                  return (
+                    <button
+                      key={addon.id}
+                      type="button"
+                      onClick={() => {
+                        setModifications((prev) => {
+                          const cur = prev.addons || [];
+                          const next: ComponentAddonType[] = cur.includes(addon.id)
+                            ? cur.filter((x) => x !== addon.id)
+                            : [...cur, addon.id];
+                          return { ...prev, addons: next };
+                        });
+                      }}
+                      className={`w-full p-2.5 rounded-xl border flex items-center justify-between gap-2 text-right transition-all ${
+                        selected
+                          ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/40 text-teal-900 dark:text-teal-100 ring-1 ring-teal-500/20'
+                          : 'border-slate-200 dark:border-slate-800 bg-background hover:bg-muted text-foreground'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold block">{addon.labelFa}</span>
+                        <span className="text-[10px] text-muted-foreground block truncate">
+                          {addon.descFa}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 ${
+                          selected
+                            ? 'bg-teal-600 text-white'
+                            : 'bg-muted text-muted-foreground'
+                        }`}
+                      >
+                        {selected ? '✓ افزوده' : '+ افزودن'}
+                      </span>
+                    </button>
+                  );
+                }
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -988,6 +1053,7 @@ export function StudioSidebar({
           <div className="pt-2 border-t">
             <MarkerLayoutViewer
               draftResult={draftResult}
+              multiSizeDrafts={multiSizeDrafts}
               boltWidthCm={markerBoltWidth}
               onBoltWidthChange={setMarkerBoltWidth}
               compact

@@ -195,6 +195,84 @@ export function extractNestingPiecesFromDraft(
   return pieces;
 }
 
+/**
+ * Extracts prefixed pieces for multi-size production markers (e.g. sizes 36 + 38 + 40 together).
+ */
+export function extractMultiSizeNestingPieces(
+  sizeDrafts: Array<{
+    size: string;
+    draftResult: NonNullable<MarkerNestingInput['draftResult']>;
+  }>,
+  fabricLayout: MarkerFabricLayout = 'FOLDED'
+): MarkerPieceInput[] {
+  const allPieces: MarkerPieceInput[] = [];
+  for (const entry of sizeDrafts) {
+    const extracted = extractNestingPiecesFromDraft(entry.draftResult, fabricLayout);
+    for (const p of extracted) {
+      allPieces.push({
+        ...p,
+        id: `sz${entry.size}-${p.id}`,
+        label: `[${entry.size}] ${p.label}`,
+      });
+    }
+  }
+  return allPieces;
+}
+
+/**
+ * Recomputes live marker length, utilization, and pairwise overlap detection
+ * after a user manually drags or flips pieces on the fabric bolt.
+ */
+export function recomputeManualMarkerStats(
+  placedPieces: PlacedMarkerPiece[],
+  boltWidthCm: number,
+  fabricLayout: MarkerFabricLayout = 'FOLDED'
+): {
+  markerLengthMm: number;
+  markerLengthCm: number;
+  markerLengthMeters: number;
+  utilizationPercent: number;
+  wastagePercent: number;
+  overlappingIds: string[];
+} {
+  const effectiveBoltHeightMm =
+    fabricLayout === 'FOLDED' ? (boltWidthCm / 2) * 10 : boltWidthCm * 10;
+
+  let maxEndX = 0;
+  let totalPieceArea = 0;
+  const overlapSet = new Set<string>();
+
+  for (let i = 0; i < placedPieces.length; i++) {
+    const a = placedPieces[i];
+    if (a.xMm + a.widthMm > maxEndX) maxEndX = a.xMm + a.widthMm;
+    totalPieceArea += a.areaMm2;
+
+    for (let j = i + 1; j < placedPieces.length; j++) {
+      const b = placedPieces[j];
+      if (rectsOverlap(a.xMm, a.yMm, a.widthMm, a.heightMm, b.xMm, b.yMm, b.widthMm, b.heightMm, 0)) {
+        overlapSet.add(a.id);
+        overlapSet.add(b.id);
+      }
+    }
+  }
+
+  const markerLengthMm = Math.max(200, Math.ceil(maxEndX + 20));
+  const fabricAreaMm2 = Math.max(1, markerLengthMm * effectiveBoltHeightMm);
+  const utilizationPercent = Number(
+    Math.min(100, Math.max(0, (totalPieceArea / fabricAreaMm2) * 100)).toFixed(1)
+  );
+  const wastagePercent = Number(Math.max(0, 100 - utilizationPercent).toFixed(1));
+
+  return {
+    markerLengthMm,
+    markerLengthCm: Number((markerLengthMm / 10).toFixed(1)),
+    markerLengthMeters: Number((markerLengthMm / 1000).toFixed(2)),
+    utilizationPercent,
+    wastagePercent,
+    overlappingIds: Array.from(overlapSet),
+  };
+}
+
 function rectsOverlap(
   ax: number,
   ay: number,

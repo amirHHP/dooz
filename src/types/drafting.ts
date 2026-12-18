@@ -8,6 +8,12 @@ export type FitPreference = 'TIGHT' | 'CLASSIC' | 'LOOSE';
 export type ShoulderSlope = 'NORMAL' | 'SLOPING' | 'SQUARE';
 export type NecklineStyle = 'STANDARD' | 'V_NECK' | 'SCOOP' | 'BOAT' | 'SQUARE';
 export type DartTransferTarget = 'SHOULDER' | 'SIDE_SEAM' | 'ARMHOLE' | 'WAIST_ONLY';
+export type ComponentAddonType =
+  | 'MANDARIN_COLLAR'
+  | 'SHIRT_COLLAR'
+  | 'WAISTBAND'
+  | 'SLEEVE_CUFF'
+  | 'PATCH_POCKET';
 
 export interface PatternModifications {
   necklineStyle?: NecklineStyle;
@@ -17,6 +23,7 @@ export interface PatternModifications {
   princessSeam?: boolean;
   hemFlareCm?: number;
   lengthDeltaCm?: number;
+  addons?: ComponentAddonType[];
 }
 
 export interface PostureAdjustments {
