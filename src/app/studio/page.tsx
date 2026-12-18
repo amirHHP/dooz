@@ -12,10 +12,18 @@ import {
   PostureAdjustments,
 } from '@/types/drafting';
 import { SEEDED_PATTERNS } from '@/types/marketplace';
-import { draftPattern } from '@/lib/drafting';
+import {
+  draftPattern,
+  computeGradingNest,
+  buildStudioToWizardUrl,
+  parseModificationsParam,
+  STUDIO_TRANSFER_STORAGE_KEY,
+} from '@/lib/drafting';
 import { StudioCanvas } from '@/components/studio/canvas';
 import { StudioTimelinePlayer } from '@/components/studio/timeline-player';
 import { StudioSidebar } from '@/components/studio/sidebar';
+import { ProjectorModal } from '@/components/studio/projector-modal';
+import { BlockThumbnail } from '@/components/studio/modeling-visuals';
 import {
   BLOCK_OPTIONS,
   DEFAULT_STUDIO_MEASUREMENTS,
@@ -43,6 +51,9 @@ import {
   Loader2,
   LogIn,
   FilePlus2,
+  Undo2,
+  Redo2,
+  Projector,
 } from 'lucide-react';
 
 interface ClientSummary {
@@ -89,6 +100,7 @@ function StudioContent() {
   const queryFit = searchParams.get('fit');
   const querySeam = searchParams.get('seam');
   const queryMode = searchParams.get('mode');
+  const queryMods = searchParams.get('mods');
 
   // Core Drafting State
   const [blockType, setBlockType] = useState<BlockType>(() =>
@@ -101,7 +113,9 @@ function StudioContent() {
     normalizeFitPreference(queryFit, 'CLASSIC')
   );
   const [posture, setPosture] = useState<PostureAdjustments>({});
-  const [modifications, setModifications] = useState<PatternModifications>({});
+  const [modifications, setModifications] = useState<PatternModifications>(() =>
+    parseModificationsParam(queryMods) || {}
+  );
   const [measurements, setMeasurements] = useState<Record<string, number>>(
     DEFAULT_STUDIO_MEASUREMENTS
   );
@@ -118,6 +132,111 @@ function StudioContent() {
   );
   const [separatePieces, setSeparatePieces] = useState<boolean>(true);
   const [showA4Tiling, setShowA4Tiling] = useState<boolean>(false);
+  const [showGradingNest, setShowGradingNest] = useState<boolean>(false);
+  const [projectorOpen, setProjectorOpen] = useState<boolean>(false);
+
+  // Undo / Redo History Stack
+  interface HistorySnapshot {
+    blockType: BlockType;
+    method: DraftingMethod;
+    fitPreference: FitPreference;
+    seamAllowanceCm: SeamAllowanceValue;
+    posture: PostureAdjustments;
+    modifications: PatternModifications;
+    measurements: Record<string, number>;
+  }
+  const historyRef = useRef<HistorySnapshot[]>([]);
+  const futureRef = useRef<HistorySnapshot[]>([]);
+  const isApplyingHistoryRef = useRef(false);
+  const lastSerializedRef = useRef<string>('');
+  const [historyMeta, setHistoryMeta] = useState({ canUndo: false, canRedo: false });
+
+  useEffect(() => {
+    const snap: HistorySnapshot = {
+      blockType,
+      method,
+      fitPreference,
+      seamAllowanceCm,
+      posture,
+      modifications,
+      measurements,
+    };
+    const serialized = JSON.stringify(snap);
+    if (isApplyingHistoryRef.current) {
+      isApplyingHistoryRef.current = false;
+      lastSerializedRef.current = serialized;
+      setHistoryMeta({
+        canUndo: historyRef.current.length > 1,
+        canRedo: futureRef.current.length > 0,
+      });
+      return;
+    }
+    if (serialized === lastSerializedRef.current) return;
+    lastSerializedRef.current = serialized;
+    historyRef.current.push(snap);
+    if (historyRef.current.length > 30) {
+      historyRef.current.shift();
+    }
+    futureRef.current = [];
+    setHistoryMeta({
+      canUndo: historyRef.current.length > 1,
+      canRedo: false,
+    });
+  }, [blockType, method, fitPreference, seamAllowanceCm, posture, modifications, measurements]);
+
+  const handleUndo = useCallback(() => {
+    if (historyRef.current.length <= 1) return;
+    const current = historyRef.current.pop()!;
+    futureRef.current.push(current);
+    const prev = historyRef.current[historyRef.current.length - 1];
+    isApplyingHistoryRef.current = true;
+    setBlockType(prev.blockType);
+    setMethod(prev.method);
+    setFitPreference(prev.fitPreference);
+    setSeamAllowanceCm(prev.seamAllowanceCm);
+    setPosture(prev.posture);
+    setModifications(prev.modifications);
+    setMeasurements(prev.measurements);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    if (futureRef.current.length === 0) return;
+    const next = futureRef.current.pop()!;
+    historyRef.current.push(next);
+    isApplyingHistoryRef.current = true;
+    setBlockType(next.blockType);
+    setMethod(next.method);
+    setFitPreference(next.fitPreference);
+    setSeamAllowanceCm(next.seamAllowanceCm);
+    setPosture(next.posture);
+    setModifications(next.modifications);
+    setMeasurements(next.measurements);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
+      if (isInput) return;
+      const isMod = e.metaKey || e.ctrlKey;
+      if (!isMod) return;
+      if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (
+        (e.key.toLowerCase() === 'z' && e.shiftKey) ||
+        e.key.toLowerCase() === 'y'
+      ) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   // Timeline State (Educational Mode)
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -646,7 +765,61 @@ function StudioContent() {
     }
   };
 
-  const publishHref = `/creator/new?fromStudio=1&block=${blockType}&method=${method}&fit=${fitPreference}`;
+  const gradingLayers = useMemo(() => {
+    if (!showGradingNest) return [];
+    return computeGradingNest({
+      blockType,
+      method,
+      fitPreference,
+      baseMeasurements: effectiveMeasurements,
+      baseSizeLabel: selectedSizePreset,
+      postureAdjustments: posture,
+      seamAllowanceCm,
+      separatePieces: studioMode === 'CUT_READY' ? true : separatePieces,
+      modifications,
+    });
+  }, [
+    showGradingNest,
+    blockType,
+    method,
+    fitPreference,
+    effectiveMeasurements,
+    selectedSizePreset,
+    posture,
+    seamAllowanceCm,
+    studioMode,
+    separatePieces,
+    modifications,
+  ]);
+
+  const publishHref = buildStudioToWizardUrl({
+    blockType,
+    method,
+    fitPreference,
+    seamAllowanceCm,
+    modifications,
+    title: draftTitle.trim() || undefined,
+  });
+
+  const handleCachePublishTransfer = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      sessionStorage.setItem(
+        STUDIO_TRANSFER_STORAGE_KEY,
+        JSON.stringify({
+          blockType,
+          method,
+          fitPreference,
+          seamAllowanceCm,
+          modifications,
+          measurements,
+          title: draftTitle.trim() || undefined,
+        })
+      );
+    } catch {
+      // Ignore storage quota issues; URL carries full parameters too
+    }
+  };
 
   return (
     <div className="container mx-auto max-w-7xl px-3 sm:px-4 py-4 sm:py-5 space-y-4">
@@ -662,13 +835,14 @@ function StudioContent() {
                   key={b.id}
                   type="button"
                   onClick={() => handleBlockChange(b.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                     blockType === b.id
                       ? 'bg-primary text-primary-foreground shadow-sm'
                       : 'text-foreground/80 hover:bg-background hover:text-foreground'
                   }`}
                 >
-                  {b.label}
+                  <BlockThumbnail block={b.id} />
+                  <span>{b.label}</span>
                 </button>
               ))}
             </div>
@@ -840,14 +1014,50 @@ function StudioContent() {
             </div>
           </div>
 
-          {/* Publish to Marketplace CTA */}
-          <Link
-            href={publishHref}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary text-xs font-bold transition-colors shrink-0"
-          >
-            <Store className="h-3.5 w-3.5" />
-            <span>انتشار به عنوان الگو در مارکت‌پلیس</span>
-          </Link>
+          {/* Publish to Marketplace CTA + Undo/Redo + Projector Quick Action */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="inline-flex items-center rounded-xl border bg-background p-0.5">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={!historyMeta.canUndo}
+                title="واگرد (Ctrl+Z)"
+                aria-label="واگرد"
+                className="p-1.5 rounded-lg hover:bg-muted disabled:opacity-35 text-foreground transition-colors"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={!historyMeta.canRedo}
+                title="انجام دوباره (Ctrl+Shift+Z)"
+                aria-label="انجام دوباره"
+                className="p-1.5 rounded-lg hover:bg-muted disabled:opacity-35 text-foreground transition-colors"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setProjectorOpen(true)}
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900 text-white text-xs font-bold transition-colors"
+              title="حالت ویدئوپروژکتور برای برش بدون چاپ"
+            >
+              <Projector className="h-3.5 w-3.5 text-teal-400 dark:text-teal-700" />
+              <span>پروژکتور</span>
+            </button>
+
+            <Link
+              href={publishHref}
+              onClick={handleCachePublishTransfer}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary text-xs font-bold transition-colors shrink-0"
+            >
+              <Store className="h-3.5 w-3.5" />
+              <span>انتشار برای فروش</span>
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -1023,6 +1233,9 @@ function StudioContent() {
             showA4Tiling={showA4Tiling}
             onToggleA4Tiling={() => setShowA4Tiling((prev) => !prev)}
             seamAllowanceCm={seamAllowanceCm}
+            showGradingNest={showGradingNest}
+            onToggleGradingNest={() => setShowGradingNest((prev) => !prev)}
+            gradingLayers={gradingLayers}
           />
 
           <StudioTimelinePlayer
@@ -1063,10 +1276,21 @@ function StudioContent() {
           draftResult={draftResult}
           showA4Tiling={showA4Tiling}
           onToggleA4Tiling={() => setShowA4Tiling((prev) => !prev)}
+          onOpenProjector={() => setProjectorOpen(true)}
+          publishHref={publishHref}
+          onPublishClick={handleCachePublishTransfer}
           onExport={handleExport}
           isExporting={isExporting}
         />
       </div>
+
+      {/* Fullscreen Paperless Projector Modal */}
+      <ProjectorModal
+        open={projectorOpen}
+        onClose={() => setProjectorOpen(false)}
+        draftResult={draftResult}
+        seamAllowanceCm={seamAllowanceCm}
+      />
     </div>
   );
 }

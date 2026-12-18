@@ -1,3 +1,4 @@
+import type { PatternModifications } from "@/types/drafting";
 import { TECHNICAL_FLATS_BY_SLUG } from "@/types/marketplace";
 
 export interface WizardStepItem {
@@ -27,11 +28,13 @@ export interface PatternWizardFormData {
   parametricConfig: {
     baseBlock: "BODICE" | "SKIRT" | "SLEEVE" | "TROUSER";
     method: "MULLER" | "METRIC" | "GRLAWEIN";
+    seamAllowanceCm?: number;
     easeOffsets: {
       bust: number;
       waist: number;
       hip: number;
     };
+    modifications?: PatternModifications;
   };
   a4PdfUrl: string | null;
   a0PdfUrl: string | null;
@@ -87,11 +90,13 @@ export const INITIAL_WIZARD_DATA: PatternWizardFormData = {
   parametricConfig: {
     baseBlock: "BODICE",
     method: "MULLER",
+    seamAllowanceCm: 1.5,
     easeOffsets: {
       bust: 4,
       waist: 3,
       hip: 4,
     },
+    modifications: {},
   },
   a4PdfUrl: null,
   a0PdfUrl: null,

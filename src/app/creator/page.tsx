@@ -23,9 +23,9 @@ import {
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "استودیو طراحان | دوز (Dooz)",
+  title: "پنل فروشندگان | دوز (Dooz)",
   description:
-    "آپلود الگوهای خیاطی، فروش فایل دیجیتال و نسخه پرینت‌شده کاغذی بدون نیاز به سرمایه دوخت و تولید",
+    "مدیریت فروش فایل دیجیتال و نسخه پرینت‌شده کاغذی الگوها، پیگیری سفارش‌ها و تسویه حساب شبا",
 };
 
 export default async function CreatorDashboardPage() {
@@ -194,7 +194,7 @@ export default async function CreatorDashboardPage() {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl font-black text-slate-900 dark:text-white">
-                  {creator?.name || "استودیو طراح دوز"}
+                  {creator?.name || "پنل فروشنده دوز"}
                 </h1>
                 <span
                   className={`text-xs px-2.5 py-0.5 rounded-full font-bold border ${
@@ -212,7 +212,13 @@ export default async function CreatorDashboardPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              href="/studio"
+              className="px-4 py-2.5 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200 hover:bg-teal-100 font-bold text-xs sm:text-sm transition-colors"
+            >
+              ساخت در استودیو
+            </Link>
             <Link
               href="/creator/earnings"
               className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-xs sm:text-sm transition-colors"

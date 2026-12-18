@@ -26,6 +26,12 @@ import {
   METHOD_LABEL_FA,
 } from "@/components/creator/creator-constants";
 import { TECHNICAL_FLATS_BY_SLUG } from "@/types/marketplace";
+import {
+  STUDIO_TRANSFER_STORAGE_KEY,
+  parseModificationsParam,
+  sanitizeModifications,
+  summarizeModificationsFa,
+} from "@/lib/drafting/studio-transfer";
 import { toPersianDigits } from "@/lib/format";
 
 const STEPS = [
@@ -89,16 +95,32 @@ function NewPatternWizardContent() {
     const rawBlock = (searchParams.get("block") || searchParams.get("baseBlock") || "").toUpperCase();
     const rawMethod = (searchParams.get("method") || "").toUpperCase();
     const rawFit = (searchParams.get("fit") || "").toUpperCase();
+    const rawSeam = searchParams.get("seam");
+    const rawMods = searchParams.get("mods");
     const rawTitle = searchParams.get("title") || "";
+
+    let cachedPayload: Record<string, any> | null = null;
+    if (fromStudio && typeof window !== "undefined") {
+      try {
+        const stored = sessionStorage.getItem(STUDIO_TRANSFER_STORAGE_KEY);
+        if (stored) cachedPayload = JSON.parse(stored);
+      } catch {
+        cachedPayload = null;
+      }
+    }
 
     const updates: Partial<PatternWizardFormData> = {};
     const validBlocks = ["BODICE", "SKIRT", "SLEEVE", "TROUSER"] as const;
     const validMethods = ["MULLER", "METRIC", "GRLAWEIN"] as const;
     const validFits = ["TIGHT", "CLASSIC", "LOOSE"] as const;
 
-    const matchedBlock = validBlocks.find((b) => b === rawBlock);
-    const matchedMethod = validMethods.find((m) => m === rawMethod);
-    const matchedFit = validFits.find((f) => f === rawFit);
+    const matchedBlock = validBlocks.find((b) => b === (rawBlock || String(cachedPayload?.blockType || "").toUpperCase()));
+    const matchedMethod = validMethods.find((m) => m === (rawMethod || String(cachedPayload?.method || "").toUpperCase()));
+    const matchedFit = validFits.find((f) => f === (rawFit || String(cachedPayload?.fitPreference || "").toUpperCase()));
+    const parsedSeam = rawSeam !== null ? Number(rawSeam) : Number(cachedPayload?.seamAllowanceCm);
+    const hasValidSeam = Number.isFinite(parsedSeam) && parsedSeam >= 0 && parsedSeam <= 3;
+    const hydratedMods =
+      parseModificationsParam(rawMods) || sanitizeModifications(cachedPayload?.modifications);
 
     if (rawTitle.trim()) {
       updates.title = rawTitle.trim().slice(0, 150);
@@ -110,11 +132,13 @@ function NewPatternWizardContent() {
       const targetFit = matchedFit || INITIAL_WIZARD_DATA.fitType;
       const blockDefaults = BLOCK_TO_DEFAULTS[targetBlock];
       const flat = TECHNICAL_FLATS_BY_SLUG[blockDefaults.slug];
+      const effectiveSeam = hasValidSeam ? parsedSeam : 1.5;
 
       updates.attachmentType = "PARAMETRIC_PRESET";
       updates.baseBlock = targetBlock;
       updates.draftingMethod = targetMethod;
       updates.fitType = targetFit;
+      updates.hasSeamAllowance = effectiveSeam > 0;
       updates.category = blockDefaults.category;
       updates.coverImage = `/images/patterns/${blockDefaults.slug}.svg`;
       if (flat) {
@@ -125,12 +149,16 @@ function NewPatternWizardContent() {
       updates.parametricConfig = {
         baseBlock: targetBlock,
         method: targetMethod,
+        seamAllowanceCm: effectiveSeam,
         easeOffsets: FIT_TO_EASE[targetFit],
+        modifications: hydratedMods || {},
       };
 
       if (fromStudio) {
+        const modTags = summarizeModificationsFa(hydratedMods);
+        const modSuffix = modTags.length > 0 ? ` • تغییرات: ${modTags.join("، ")}` : "";
         setStudioPrefillBanner(
-          `تنظیمات استودیو (${BLOCK_LABEL_FA[targetBlock]} • متد ${METHOD_LABEL_FA[targetMethod]} • تن‌خور ${FIT_LABEL_FA[targetFit]}) به صورت خودکار اعمال شد.`
+          `تنظیمات استودیو (${BLOCK_LABEL_FA[targetBlock]} • متد ${METHOD_LABEL_FA[targetMethod]} • تن‌خور ${FIT_LABEL_FA[targetFit]}${modSuffix}) به‌طور کامل منتقل شد.`
         );
       }
     }
@@ -245,7 +273,11 @@ function NewPatternWizardContent() {
         ? {
             baseBlock: formData.baseBlock,
             method: formData.draftingMethod,
+            seamAllowanceCm: formData.hasSeamAllowance
+              ? formData.parametricConfig.seamAllowanceCm ?? 1.5
+              : 0,
             easeOffsets: formData.parametricConfig.easeOffsets,
+            modifications: sanitizeModifications(formData.parametricConfig.modifications),
           }
         : formData.dxfFileUrl && formData.dxfMetadata
         ? {
@@ -348,7 +380,7 @@ function NewPatternWizardContent() {
         {/* Breadcrumb */}
         <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
           <Link href="/creator" className="hover:text-teal-600 hover:underline">
-            استودیو طراحان
+            پنل فروشندگان
           </Link>
           <span>/</span>
           <span className="font-bold text-slate-900 dark:text-white">ثبت و انتشار الگوی جدید</span>

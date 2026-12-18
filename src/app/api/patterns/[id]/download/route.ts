@@ -9,6 +9,7 @@ import {
   parseDxfPattern,
   extractDxfSizeAsDraftResult,
   extractSizeToken,
+  sanitizeModifications,
   exportA4TiledPdf,
   exportA0PlotterPdf,
   generatePatternSvg,
@@ -389,16 +390,25 @@ export async function GET(
         ? (cfg.postureAdjustments as PostureAdjustments)
         : undefined;
 
+    const savedSeam = Number(cfg.seamAllowanceCm);
+    const seamAllowanceCm =
+      Number.isFinite(savedSeam) && savedSeam >= 0 && savedSeam <= 3
+        ? savedSeam
+        : pattern.hasSeamAllowance
+        ? 1.5
+        : 0;
+    const modifications = sanitizeModifications(cfg.modifications);
+
     const draftInput: ParametricInput = {
       blockType,
       method,
       measurements,
       fitPreference,
       postureAdjustments,
+      seamAllowanceCm,
+      separatePieces: true,
+      modifications,
     };
-    if (pattern.hasSeamAllowance) {
-      (draftInput as unknown as Record<string, unknown>).seamAllowanceCm = 1.5;
-    }
 
     const drafted = draftPattern(draftInput);
 

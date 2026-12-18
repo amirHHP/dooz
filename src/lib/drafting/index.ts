@@ -16,6 +16,9 @@ export * from './import-dxf';
 export * from './import-pdf';
 export * from './modifications';
 export * from './nesting';
+export * from './studio-transfer';
+export * from './grading';
+export * from './seam-check';
 
 import { ParametricInput, PatternGeometry } from '@/types/drafting';
 import { computeSeamAllowanceContours } from './geometry';

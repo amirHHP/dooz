@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { calculateA4Tiling, computePatternBounds, sampleSvgPath } from '@/lib/drafting';
+import type { GradedSizeLayer } from '@/lib/drafting/grading';
 import { PatternGeometry } from '@/types/drafting';
 import { toPersianDigits } from '@/lib/format';
 import { resolvePointLabel, StudioMode } from './constants';
@@ -27,6 +28,9 @@ export interface StudioCanvasProps {
   showA4Tiling: boolean;
   onToggleA4Tiling: () => void;
   seamAllowanceCm: number;
+  showGradingNest?: boolean;
+  onToggleGradingNest?: () => void;
+  gradingLayers?: GradedSizeLayer[];
 }
 
 type InspectedItem =
@@ -80,6 +84,9 @@ export function StudioCanvas({
   showA4Tiling,
   onToggleA4Tiling,
   seamAllowanceCm,
+  showGradingNest = false,
+  onToggleGradingNest,
+  gradingLayers = [],
 }: StudioCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 820, height: 600 });
@@ -740,6 +747,22 @@ export function StudioCanvas({
             <span className="hidden md:inline">قطعات</span>
           </button>
 
+          {onToggleGradingNest && (
+            <button
+              type="button"
+              onClick={onToggleGradingNest}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors ${
+                showGradingNest
+                  ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+              title="نمایش چندسایزی روی هم (۳۶ تا ۴۶ مثل Gemini CAD)"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">چندسایزی</span>
+            </button>
+          )}
+
           {/* Educational-only Controls */}
           {!isCutReady && (
             <>
@@ -884,7 +907,24 @@ export function StudioCanvas({
       </div>
 
       {/* Cut-Ready Legend Pill (Bottom Left) */}
-      {isCutReady && (
+      {showGradingNest && gradingLayers.length > 0 && (
+        <div
+          onPointerDown={stopBtnPointer}
+          className="flex flex-wrap absolute bottom-3 left-3 z-20 items-center gap-2 bg-background/95 backdrop-blur border border-indigo-200 dark:border-indigo-800 rounded-xl px-3 py-1.5 shadow-sm text-[10px] font-bold text-foreground pointer-events-auto"
+        >
+          <span className="text-indigo-700 dark:text-indigo-300">سایزبندی روی هم:</span>
+          {gradingLayers.map((layer) => (
+            <span key={layer.size} className="inline-flex items-center gap-1">
+              <span
+                className="inline-block w-2.5 h-2.5 rounded-full"
+                style={{ backgroundColor: layer.color }}
+              />
+              <span>{toPersianDigits(layer.size)}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      {!showGradingNest && isCutReady && (
         <div
           onPointerDown={stopBtnPointer}
           className="hidden sm:flex absolute bottom-3 left-3 z-20 items-center gap-3 bg-background/90 backdrop-blur border rounded-xl px-3 py-1.5 shadow-sm text-[10px] font-bold text-foreground pointer-events-auto"
@@ -1262,6 +1302,26 @@ export function StudioCanvas({
               ))}
             </g>
           )}
+
+        {/* Layer 1.5: Multi-Size Grading Nest Overlay (Gemini CAD style) */}
+        {showGradingNest && gradingLayers.length > 0 && (
+          <g id="layer-grading-nest" className="pointer-events-none">
+            {gradingLayers.map((layer) => (
+              <g key={`grade-${layer.size}`} opacity={layer.isBase ? 0.95 : 0.72}>
+                {layer.contours.map((d, ci) => (
+                  <path
+                    key={`g-${layer.size}-${ci}`}
+                    d={d}
+                    fill="none"
+                    stroke={layer.color}
+                    strokeWidth={(layer.isBase ? 1.5 : 0.95) * strokeUnit}
+                    strokeLinejoin="round"
+                  />
+                ))}
+              </g>
+            ))}
+          </g>
+        )}
 
         {/* Layer 2: Pattern Cut Contours */}
         <g id="layer-pattern-cut-outline">

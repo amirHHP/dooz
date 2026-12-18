@@ -22,6 +22,7 @@ import {
 } from "@/components/creator/creator-constants";
 import { FileUploadDropzone } from "@/components/creator/file-upload-dropzone";
 import { DxfPreviewPanel } from "@/components/creator/dxf-preview-panel";
+import { StudioPresetPreview } from "@/components/creator/studio-preset-preview";
 import type { DxfInspectionResult } from "@/lib/drafting/import-dxf";
 import type { PdfInspectionResult } from "@/lib/drafting/import-pdf";
 import { formatToman, toLatinDigits, toPersianDigits } from "@/lib/format";
@@ -395,6 +396,19 @@ export function WizardStep2({ data, onChange, errors }: WizardStep2Props) {
             />
           )}
 
+            <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-teal-200/70 dark:border-teal-900/50 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-600 dark:text-slate-300 font-medium">
+                فایل آماده ندارید؟ می‌توانید الگو را مستقیم در <strong className="text-teal-700 dark:text-teal-300">استودیو طراحی دوز</strong> بسازید و بفروشید.
+              </span>
+              <button
+                type="button"
+                onClick={() => onChange({ attachmentType: "PARAMETRIC_PRESET" })}
+                className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px] transition-colors"
+              >
+                ساخت با استودیو آنلاین
+              </button>
+            </div>
+
           {errors?.patternFile && (
             <p className="text-xs text-rose-600 dark:text-rose-400 font-bold">
               {errors.patternFile}
@@ -504,6 +518,24 @@ export function WizardStep2({ data, onChange, errors }: WizardStep2Props) {
               </div>
             </div>
           </div>
+
+          {/* Live Embedded Studio Preview & Quick Modeling Controls */}
+          <StudioPresetPreview
+            baseBlock={data.baseBlock}
+            method={data.draftingMethod}
+            fitType={data.fitType}
+            easeOffsets={data.parametricConfig.easeOffsets}
+            seamAllowanceCm={data.hasSeamAllowance ? data.parametricConfig.seamAllowanceCm ?? 1.5 : 0}
+            modifications={data.parametricConfig.modifications || {}}
+            onChangeModifications={(nextMods) =>
+              onChange({
+                parametricConfig: {
+                  ...data.parametricConfig,
+                  modifications: nextMods,
+                },
+              })
+            }
+          />
         </div>
       )}
 

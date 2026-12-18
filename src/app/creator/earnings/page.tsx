@@ -330,7 +330,7 @@ export default function CreatorEarningsPage() {
         {/* Breadcrumb */}
         <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
           <Link href="/creator" className="hover:text-teal-600 hover:underline">
-            استودیو طراحان
+            پنل فروشندگان
           </Link>
           <span>/</span>
           <span className="font-bold text-slate-900 dark:text-white">داشبورد درآمد و تسویه حساب</span>
