@@ -13,9 +13,10 @@ import {
   Users,
   Menu,
   X,
-  PlusCircle,
 } from "lucide-react";
 import { NavUser } from "@/components/layout/nav-user";
+import { useCart } from "@/lib/cart";
+import { toPersianDigits } from "@/lib/format";
 
 const NAV_ITEMS = [
   {
@@ -25,10 +26,10 @@ const NAV_ITEMS = [
     highlight: false,
   },
   {
-    href: "/creator",
-    label: "فروش طرح (طراحان)",
-    icon: Palette,
-    highlight: false,
+    href: "/ai-analyzer",
+    label: "تبدیل عکس به الگو",
+    icon: Sparkles,
+    highlight: true,
   },
   {
     href: "/studio",
@@ -43,16 +44,17 @@ const NAV_ITEMS = [
     highlight: false,
   },
   {
-    href: "/ai-analyzer",
-    label: "تبدیل عکس به الگو",
-    icon: Sparkles,
-    highlight: true,
+    href: "/creators",
+    label: "فروش الگو (طراحان)",
+    icon: Palette,
+    highlight: false,
   },
 ];
 
 export function Navbar() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { itemCount, setDrawerOpen } = useCart();
 
   // Close drawer on route change
   useEffect(() => {
@@ -101,7 +103,7 @@ export function Navbar() {
                 دوز
               </span>
               <span className="text-[10px] text-muted-foreground mt-0.5 font-medium hidden sm:block">
-                بازار و استودیو الگو
+                بازار الگوی خیاطی ۱:۱
               </span>
             </div>
           </Link>
@@ -137,15 +139,31 @@ export function Navbar() {
           </nav>
         </div>
 
-        {/* Left: User Menu & Primary Quick CTA */}
+        {/* Left: Cart Drawer Button + User Menu + Buyer Quick CTA */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="سبد خرید الگوها"
+            className="relative inline-flex items-center justify-center gap-1.5 rounded-xl border bg-background hover:bg-muted px-3 py-2 text-xs font-bold text-foreground transition-colors"
+          >
+            <ShoppingBag className="h-4 w-4 text-primary" />
+            <span className="hidden lg:inline">سبد خرید</span>
+            {itemCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-primary text-primary-foreground text-[11px] font-mono font-black">
+                {toPersianDigits(itemCount)}
+              </span>
+            )}
+          </button>
+
           <NavUser />
+
           <Link
-            href="/creator/new"
+            href="/marketplace"
             className="hidden sm:inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors whitespace-nowrap"
           >
-            <PlusCircle className="h-4 w-4" />
-            <span>ثبت و فروش الگو</span>
+            <ShoppingBag className="h-4 w-4" />
+            <span>خرید الگو</span>
           </Link>
         </div>
       </div>
@@ -196,12 +214,12 @@ export function Navbar() {
               </Link>
 
               <Link
-                href="/creator/new"
+                href="/marketplace"
                 onClick={() => setMobileOpen(false)}
                 className="flex items-center justify-center gap-2 w-full rounded-xl bg-primary px-4 py-3 text-xs font-bold text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
               >
-                <PlusCircle className="h-4 w-4" />
-                <span>طراح هستم — شروع فروش الگو</span>
+                <ShoppingBag className="h-4 w-4" />
+                <span>مرور و خرید الگوها</span>
               </Link>
             </div>
           </nav>

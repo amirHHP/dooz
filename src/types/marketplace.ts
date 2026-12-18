@@ -261,6 +261,7 @@ export interface MarketplaceFilterQuery {
   method?: string;
   difficulty?: string;
   fitType?: string;
+  size?: string;
   isFree?: boolean;
   maxPrice?: number;
   q?: string;

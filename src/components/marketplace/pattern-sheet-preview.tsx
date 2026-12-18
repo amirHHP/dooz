@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { MarketplacePattern } from '@/types/marketplace';
+import { IRANIAN_SIZE_PRESETS } from '@/components/studio/constants';
 import { toPersianDigits } from '@/lib/format';
 import { FileText, Ruler, CheckCircle2, AlertCircle, Layers, Printer } from 'lucide-react';
 
@@ -48,6 +49,37 @@ function getPiecesForCategory(category: string, baseBlock?: string | null): stri
   return ['پیش و پشت بالاتنه', 'آستین دو تکه / رگلان', 'یقه، سجاف و جیب'];
 }
 
+function getMeasurementsForSize(sz: string): {
+  size: string;
+  bust: number;
+  waist: number;
+  hip: number;
+  shoulder: number;
+} {
+  const preset = IRANIAN_SIZE_PRESETS.find((p) => p.size === sz);
+  if (preset) {
+    return {
+      size: sz,
+      bust: preset.measurements.bust,
+      waist: preset.measurements.waist,
+      hip: preset.measurements.hip,
+      shoulder: preset.measurements.shoulder,
+    };
+  }
+  const n = Number(sz);
+  if (Number.isFinite(n) && n >= 34 && n <= 56) {
+    const delta = (n - 38) * 2;
+    return {
+      size: sz,
+      bust: 88 + delta,
+      waist: 70 + delta,
+      hip: 94 + delta,
+      shoulder: Number((12.5 + (n - 38) * 0.25).toFixed(1)),
+    };
+  }
+  return { size: sz, bust: 88, waist: 70, hip: 94, shoulder: 12.5 };
+}
+
 export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
   const formats =
     Array.isArray(pattern.fileFormats) && pattern.fileFormats.length > 0
@@ -61,6 +93,11 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
 
   const hasSeamAllowance = pattern.hasSeamAllowance !== false;
   const pieces = getPiecesForCategory(pattern.category, pattern.baseBlock);
+
+  const sizeChartRows = useMemo(
+    () => sizes.map((sz) => getMeasurementsForSize(sz)),
+    [sizes]
+  );
 
   const fitLabel =
     pattern.fitType === 'TIGHT'
@@ -77,10 +114,10 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
           <Layers className="h-5 w-5 text-primary" />
           <div>
             <h3 className="text-lg font-bold text-foreground">
-              مشخصات شیت الگو، فرمت‌ها و سایزبندی
+              مشخصات شیت الگو، فرمت‌ها و جدول سایزبندی
             </h3>
             <p className="text-xs text-muted-foreground">
-              پیش‌نمایش قطعات موجود در بسته الگو و استاندارد چاپ ۱:۱
+              پیش‌نمایش قطعات موجود در بسته الگو و جدول دقیق اندازه‌های بدن (به سانتی‌متر)
             </p>
           </div>
         </div>
@@ -100,7 +137,7 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Formats & Sizes */}
+        {/* Right: Formats & Sizes */}
         <div className="lg:col-span-7 space-y-5">
           {/* File Formats */}
           <div className="space-y-2.5">
@@ -136,7 +173,7 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-muted-foreground">
-                سایزهای درج‌شده و گریدبندی شده:
+                سایزهای قابل دانلود و چاپ:
               </span>
               <span className="text-[11px] text-primary font-bold">{fitLabel}</span>
             </div>
@@ -178,7 +215,7 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
           </div>
         </div>
 
-        {/* Right: Schematic Plotter Sheet Preview */}
+        {/* Left: Schematic Plotter Sheet Preview */}
         <div className="lg:col-span-5 rounded-2xl border bg-slate-50 dark:bg-slate-950/50 p-4 space-y-2.5">
           <div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono">
             <span>A0 / A4 Master Sheet Preview</span>
@@ -187,7 +224,6 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
 
           <div className="w-full aspect-[4/3] rounded-xl border bg-white dark:bg-slate-900 p-2 flex items-center justify-center">
             <svg viewBox="0 0 360 240" className="w-full h-full">
-              {/* Sheet Grid */}
               <rect
                 x="8"
                 y="8"
@@ -199,7 +235,6 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
                 strokeWidth="1.5"
                 strokeDasharray="6,4"
               />
-              {/* Piece 1: Front Block */}
               <path
                 d="M28,36 L75,28 L108,52 L98,95 L112,205 L28,205 Z"
                 fill="#F5F3FF"
@@ -213,7 +248,6 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
                 تکه پیش
               </text>
 
-              {/* Piece 2: Back Block */}
               <path
                 d="M132,32 L182,28 L210,55 L202,95 L212,205 L132,205 Z"
                 fill="#F0FDFA"
@@ -227,7 +261,6 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
                 تکه پشت
               </text>
 
-              {/* Piece 3: Sleeve / Facing / Waistband */}
               <path
                 d="M234,42 Q268,18 302,42 L292,145 L244,145 Z"
                 fill="#EFF6FF"
@@ -239,7 +272,6 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
                 تکه تکمیلی
               </text>
 
-              {/* 5x5cm Calibration Square */}
               <rect
                 x="244"
                 y="164"
@@ -261,6 +293,53 @@ export function PatternSheetPreview({ pattern }: PatternSheetPreviewProps) {
           <p className="text-[11px] text-muted-foreground text-center">
             خطوط راستا (Grainline)، چرت‌های کنترل و کادر کالیبراسیون ۵ سانتی‌متری در خروجی درج شده‌اند.
           </p>
+        </div>
+      </div>
+
+      {/* Standard Anthropometric Size Chart Table */}
+      <div className="pt-4 border-t space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-sm font-extrabold text-foreground">
+            جدول راهنمای سایزبندی استاندارد الگو (بر حسب سانتی‌متر)
+          </h4>
+          <span className="text-[11px] text-muted-foreground">
+            اندازه‌ها مربوط به دور اندام خالص بدون احتساب آزادی مدل است
+          </span>
+        </div>
+
+        <div className="overflow-x-auto rounded-xl border">
+          <table className="w-full text-xs text-center">
+            <thead className="bg-muted/60 text-muted-foreground font-bold">
+              <tr>
+                <th className="py-2.5 px-3">سایز</th>
+                <th className="py-2.5 px-3">دور سینه (cm)</th>
+                <th className="py-2.5 px-3">دور کمر (cm)</th>
+                <th className="py-2.5 px-3">دور باسن (cm)</th>
+                <th className="py-2.5 px-3">طول سرشانه (cm)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {sizeChartRows.map((row) => (
+                <tr key={row.size} className="hover:bg-muted/30 transition-colors">
+                  <td className="py-2 px-3 font-mono font-black text-primary">
+                    {toPersianDigits(row.size)}
+                  </td>
+                  <td className="py-2 px-3 font-mono font-semibold text-foreground">
+                    {toPersianDigits(row.bust)}
+                  </td>
+                  <td className="py-2 px-3 font-mono font-semibold text-foreground">
+                    {toPersianDigits(row.waist)}
+                  </td>
+                  <td className="py-2 px-3 font-mono font-semibold text-foreground">
+                    {toPersianDigits(row.hip)}
+                  </td>
+                  <td className="py-2 px-3 font-mono font-semibold text-foreground">
+                    {toPersianDigits(row.shoulder)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

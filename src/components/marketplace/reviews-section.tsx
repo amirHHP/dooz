@@ -29,23 +29,23 @@ export function ReviewsSection({
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [localReviews, setLocalReviews] = useState<ReviewData[]>(reviews);
 
-  // Compute stats
+  // Compute stats (honest empty state when 0 reviews)
   const totalReviews = localReviews.length;
   const avgRating =
     totalReviews > 0
       ? localReviews.reduce((sum, r) => sum + r.rating, 0) / totalReviews
-      : 5.0;
+      : 0;
 
   const trueToSizeCount = localReviews.filter((r) => r.fitFeedback === 'TRUE_TO_SIZE').length;
   const runsSmallCount = localReviews.filter((r) => r.fitFeedback === 'RUNS_SMALL').length;
   const runsLargeCount = localReviews.filter((r) => r.fitFeedback === 'RUNS_LARGE').length;
 
   const trueToSizePercent =
-    totalReviews > 0 ? Math.round((trueToSizeCount / totalReviews) * 100) : 92;
+    totalReviews > 0 ? Math.round((trueToSizeCount / totalReviews) * 100) : 0;
   const runsSmallPercent =
-    totalReviews > 0 ? Math.round((runsSmallCount / totalReviews) * 100) : 5;
+    totalReviews > 0 ? Math.round((runsSmallCount / totalReviews) * 100) : 0;
   const runsLargePercent =
-    totalReviews > 0 ? Math.round((runsLargeCount / totalReviews) * 100) : 3;
+    totalReviews > 0 ? Math.round((runsLargeCount / totalReviews) * 100) : 0;
 
   const loginCallback = `/marketplace/${patternSlug || patternId}`;
 
@@ -121,55 +121,61 @@ export function ReviewsSection({
       </div>
 
       {/* Ratings and Fit Summary Card */}
-      <div className="rounded-2xl bg-muted/30 border p-5 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-        {/* Left: Star Rating */}
-        <div className="flex items-center gap-4">
-          <div className="text-center px-4 border-l">
-            <span className="text-3xl font-black text-primary font-mono block">
-              {toPersianDigits(avgRating.toFixed(1))}
-            </span>
-            <span className="text-[11px] text-muted-foreground">از ۵ ستاره</span>
-          </div>
-          <div className="space-y-1">
-            <div className="flex items-center gap-1">
-              {[1, 2, 3, 4, 5].map((s) => (
-                <Star
-                  key={s}
-                  className={`h-4 w-4 ${
-                    s <= Math.round(avgRating)
-                      ? 'fill-amber-400 text-amber-400'
-                      : 'text-muted-foreground/40'
-                  }`}
-                />
-              ))}
+      {totalReviews > 0 ? (
+        <div className="rounded-2xl bg-muted/30 border p-5 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+          {/* Left: Star Rating */}
+          <div className="flex items-center gap-4">
+            <div className="text-center px-4 border-l">
+              <span className="text-3xl font-black text-primary font-mono block">
+                {toPersianDigits(avgRating.toFixed(1))}
+              </span>
+              <span className="text-[11px] text-muted-foreground">از ۵ ستاره</span>
             </div>
-            <p className="text-xs text-muted-foreground">
-              بر اساس {toPersianDigits(localReviews.length || 1)} بررسی خیاطان و دوزندگان
-            </p>
+            <div className="space-y-1">
+              <div className="flex items-center gap-1">
+                {[1, 2, 3, 4, 5].map((s) => (
+                  <Star
+                    key={s}
+                    className={`h-4 w-4 ${
+                      s <= Math.round(avgRating)
+                        ? 'fill-amber-400 text-amber-400'
+                        : 'text-muted-foreground/40'
+                    }`}
+                  />
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                بر اساس {toPersianDigits(localReviews.length)} بررسی خیاطان و دوزندگان
+              </p>
+            </div>
           </div>
-        </div>
 
-        {/* Right: True to Size Meter */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs font-bold">
-            <span className="text-foreground">شاخص تطابق با سایز واقعی (True to Size):</span>
-            <span className="text-emerald-600 font-mono">{toPersianDigits(trueToSizePercent)}٪</span>
-          </div>
-          <div className="w-full h-2 rounded-full bg-muted overflow-hidden">
-            <div
-              className="h-full bg-emerald-500 rounded-full"
-              style={{ width: `${trueToSizePercent}%` }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
-            <span>جذب ({toPersianDigits(runsSmallPercent)}٪)</span>
-            <span className="font-bold text-foreground">
-              مطابق سایز استاندارد ({toPersianDigits(trueToSizePercent)}٪)
-            </span>
-            <span>آزاد ({toPersianDigits(runsLargePercent)}٪)</span>
+          {/* Right: True to Size Meter */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs font-bold">
+              <span className="text-foreground">شاخص تطابق با سایز واقعی (True to Size):</span>
+              <span className="text-emerald-600 font-mono">{toPersianDigits(trueToSizePercent)}٪</span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-muted overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 rounded-full"
+                style={{ width: `${trueToSizePercent}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
+              <span>جذب ({toPersianDigits(runsSmallPercent)}٪)</span>
+              <span className="font-bold text-foreground">
+                مطابق سایز استاندارد ({toPersianDigits(trueToSizePercent)}٪)
+              </span>
+              <span>آزاد ({toPersianDigits(runsLargePercent)}٪)</span>
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="rounded-2xl bg-muted/30 border p-4 text-xs text-muted-foreground text-center">
+          هنوز بازخوردی برای این الگو ثبت نشده است. اگر این الگو را دوخته‌اید، اولین بررسی را ثبت کنید.
+        </div>
+      )}
 
       {/* Review Submission Form */}
       <form onSubmit={handleSubmitReview} className="rounded-xl border bg-background p-4 space-y-3">

@@ -1,72 +1,43 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/db";
+import { fetchUserLibrary } from "@/lib/library";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+async function getAuthenticatedUserId(): Promise<string | null> {
   try {
     const session = await auth();
-    if (!session?.user?.id) {
+    return session?.user?.id ?? null;
+  } catch (error) {
+    console.warn("GET /api/library auth check failed:", error);
+    return null;
+  }
+}
+
+export async function GET() {
+  try {
+    const userId = await getAuthenticatedUserId();
+    if (!userId) {
       return NextResponse.json(
         { success: false, error: "برای مشاهده کتابخانه الگوها ابتدا وارد شوید." },
         { status: 401 }
       );
     }
 
-    const userId = session.user.id;
-
-    const [purchases, printOrders, customRequests] = await Promise.all([
-      prisma.purchase.findMany({
-        where: { userId },
-        include: {
-          pattern: {
-            include: {
-              creator: {
-                select: { id: true, name: true, email: true, bio: true },
-              },
-              steps: {
-                orderBy: { stepOrder: "asc" },
-              },
-            },
-          },
-          printOrders: {
-            orderBy: { createdAt: "desc" },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.printOrder.findMany({
-        where: { userId },
-        include: {
-          pattern: {
-            select: {
-              id: true,
-              title: true,
-              slug: true,
-              coverImage: true,
-              category: true,
-              baseBlock: true,
-              draftingMethod: true,
-              supportedSizes: true,
-              fileFormats: true,
-              printAddonPrice: true,
-            },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.customPatternRequest.findMany({
-        where: { requesterId: userId },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
+    const result = await fetchUserLibrary(userId);
+    if (!result.ok) {
+      return NextResponse.json(
+        { success: false, error: result.error, retryable: result.retryable },
+        { status: result.status }
+      );
+    }
 
     return NextResponse.json({
       success: true,
-      purchases,
-      printOrders,
-      customRequests,
+      purchases: result.purchases,
+      printOrders: result.printOrders,
+      customRequests: result.customRequests,
+      ...(result.partial ? { partial: true, warnings: result.warnings } : {}),
     });
   } catch (error) {
     console.error("GET /api/library error:", error);

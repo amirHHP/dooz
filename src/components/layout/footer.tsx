@@ -18,17 +18,22 @@ export function Footer() {
               <span className="text-lg font-bold">دوز (Dooz)</span>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              بازار تخصصی خرید و فروش الگوهای خیاطی (دیجیتال و پرینت‌شده کاغذی A0) و استودیو الگوسازی پارامتریک ایران؛ فرصتی برای کسب درآمد طراحان بدون نیاز به سرمایه دوخت و انبار.
+              فروشگاه تخصصی الگوهای آماده و دقیق خیاطی (دانلود فایل دیجیتال ۱:۱ و ارسال نسخه چاپی کاغذی A0) همراه با استودیو آنلاین الگوسازی به متدهای مولر، متریک و گرلاوین.
             </p>
           </div>
 
           {/* Col 2: Marketplace & Buyer */}
           <div>
-            <h3 className="text-sm font-bold text-foreground mb-3">بازار و امکانات خریداران</h3>
+            <h3 className="text-sm font-bold text-foreground mb-3">خرید الگو و امکانات خیاطان</h3>
             <ul className="space-y-2 text-sm text-muted-foreground">
               <li>
                 <Link href="/marketplace" className="hover:text-primary transition-colors">
                   بازار الگوها (فایل و چاپی)
+                </Link>
+              </li>
+              <li>
+                <Link href="/marketplace?isFree=true" className="hover:text-primary transition-colors">
+                  الگوهای رایگان برای تست
                 </Link>
               </li>
               <li>
@@ -37,13 +42,13 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/studio" className="hover:text-primary transition-colors">
-                  استودیو آنلاین الگوسازی ۱:۱
+                <Link href="/ai-analyzer" className="hover:text-primary transition-colors">
+                  پیدا کردن الگو از روی عکس لباس
                 </Link>
               </li>
               <li>
-                <Link href="/ai-analyzer" className="hover:text-primary transition-colors">
-                  تبدیل عکس ژورنال به الگو (هوش مصنوعی)
+                <Link href="/studio" className="hover:text-primary transition-colors">
+                  استودیو آنلاین الگوسازی ۱:۱
                 </Link>
               </li>
               <li>
@@ -56,8 +61,13 @@ export function Footer() {
 
           {/* Col 3: Creators & Print-on-Demand */}
           <div>
-            <h3 className="text-sm font-bold text-foreground mb-3">طراحان و فروش الگو</h3>
+            <h3 className="text-sm font-bold text-foreground mb-3">لندینگ طراحان و فروش الگو</h3>
             <ul className="space-y-2 text-sm text-muted-foreground">
+              <li>
+                <Link href="/creators" className="hover:text-primary transition-colors">
+                  راهنمای فروش الگو (لندینگ طراحان)
+                </Link>
+              </li>
               <li>
                 <Link href="/creator" className="hover:text-primary transition-colors">
                   پنل مدیریت و فروش طراحان
@@ -93,7 +103,7 @@ export function Footer() {
         <div className="mt-8 pt-6 border-t flex flex-col sm:flex-row items-center justify-between text-xs text-muted-foreground gap-4">
           <p>© {currentYear} دوز. تمامی حقوق محفوظ است.</p>
           <p className="flex items-center gap-1">
-            ساخته‌شده با <Heart className="h-3 w-3 text-red-500 fill-red-500" /> برای طراحان، فارغ‌التحصیلان مد و خیاطان ایران
+            ساخته‌شده با <Heart className="h-3 w-3 text-red-500 fill-red-500" /> برای خیاطان، مزون‌داران و طراحان ایران
           </p>
         </div>
       </div>

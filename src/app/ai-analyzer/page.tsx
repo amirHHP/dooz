@@ -514,6 +514,51 @@ export default function AiAnalyzerPage() {
               </div>
             </div>
 
+            {/* Immediate Ready-to-Buy Marketplace Matches Banner (High-Intent Buyer Shortcut) */}
+            {analysisResult.matchingMarketplacePatterns?.length > 0 && (
+              <div className="rounded-2xl border-2 border-primary/25 bg-primary/5 p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShoppingBag className="h-4 w-4 text-primary" />
+                    <h3 className="text-sm font-black text-foreground">
+                      الگوهای آماده و قابل خرید فوری مشابه این مدل:
+                    </h3>
+                  </div>
+                  <Link
+                    href="/marketplace"
+                    className="text-xs font-bold text-primary hover:underline"
+                  >
+                    مشاهده همه الگوهای بازار ←
+                  </Link>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {analysisResult.matchingMarketplacePatterns.map((pat) => (
+                    <div
+                      key={pat.id}
+                      className="p-4 rounded-xl border bg-card shadow-sm flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-xs sm:text-sm text-foreground truncate">
+                          {pat.title}
+                        </div>
+                        <div className="text-[11px] text-emerald-600 font-bold mt-0.5">
+                          میزان تطابق با عکس: {formatNumber(Math.round(pat.similarityScore * 100))}٪
+                        </div>
+                      </div>
+                      <Link
+                        href={`/marketplace/${pat.slug}`}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-extrabold transition-colors shrink-0"
+                      >
+                        <ShoppingBag className="h-3.5 w-3.5" />
+                        <span>مشاهده و خرید</span>
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Results Navigation Tabs */}
             <div className="flex flex-wrap gap-2 border-b border-slate-100 dark:border-slate-800 pb-3 text-xs font-bold">
               <button

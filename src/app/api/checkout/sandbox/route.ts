@@ -4,18 +4,29 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { calculatePurchaseSplit } from "@/lib/ledger";
 import { toLatinDigits } from "@/lib/format";
+import {
+  SHIPPING_COST_TOMAN,
+  DEFAULT_PRINT_ADDON_TOMAN,
+} from "@/lib/cart-pricing";
 
 export const dynamic = "force-dynamic";
 
-const PRINT_SHIPPING_COST_TOMAN = 55000;
 const PRINT_ROYALTY_RATE = 0.15;
 
-const checkoutRequestSchema = z.object({
+const checkoutItemSchema = z.object({
   patternId: z.string().min(1, "شناسه الگو الزامی است"),
+  deliveryFormat: z.enum(["DIGITAL", "PRINTED"]).default("DIGITAL"),
+  selectedSizes: z.array(z.string().trim().min(1)).optional(),
+  paperFormat: z.string().trim().optional(),
+});
+
+const checkoutRequestSchema = z.object({
+  patternId: z.string().trim().optional(),
+  items: z.array(checkoutItemSchema).optional(),
   action: z.enum(["PAY", "CANCEL"]).default("PAY"),
   deliveryFormat: z.enum(["DIGITAL", "PRINTED"]).default("DIGITAL"),
   cardNumber: z.string().optional(),
-  // Required when deliveryFormat === "PRINTED"
+  // Shipping fields when any item uses PRINTED delivery
   recipientName: z.string().trim().optional(),
   recipientPhone: z.string().trim().optional(),
   province: z.string().trim().optional(),
@@ -26,9 +37,6 @@ const checkoutRequestSchema = z.object({
   paperFormat: z.string().trim().optional(),
 });
 
-/**
- * Generates simulated Iranian banking reference numbers (Shaparak / Saman Electronic Payment).
- */
 function generateMockGatewayMetadata() {
   const trackingCode = Math.floor(100000 + Math.random() * 900000).toString();
   const refNumber = `${Date.now()}${Math.floor(1000 + Math.random() * 9000)}`;
@@ -36,50 +44,41 @@ function generateMockGatewayMetadata() {
   return { trackingCode, refNumber, transactionRef };
 }
 
-interface PrintShippingInfo {
+interface ShippingDetails {
   recipientName: string;
   recipientPhone: string;
   province: string;
   city: string;
   address: string;
   postalCode: string;
-  selectedSizes: string[];
-  paperFormat: string;
 }
 
-function validatePrintShippingFields(
+function validateSharedShippingFields(
   data: z.infer<typeof checkoutRequestSchema>
-): { valid: true; shipping: PrintShippingInfo } | { valid: false; error: string } {
+): { valid: true; shipping: ShippingDetails } | { valid: false; error: string } {
   if (!data.recipientName || data.recipientName.length < 2) {
-    return { valid: false as const, error: "نام و نام خانوادگی گیرنده الزامی است." };
+    return { valid: false, error: "نام و نام خانوادگی گیرنده الزامی است." };
   }
   const phone = toLatinDigits(data.recipientPhone || "").replace(/\s+/g, "");
   if (!phone || phone.length < 8) {
-    return { valid: false as const, error: "شماره تماس معتبر گیرنده الزامی است." };
+    return { valid: false, error: "شماره تماس معتبر گیرنده الزامی است." };
   }
   if (!data.province || data.province.length < 2) {
-    return { valid: false as const, error: "انتخاب استان مقصد الزامی است." };
+    return { valid: false, error: "انتخاب استان مقصد الزامی است." };
   }
   if (!data.city || data.city.length < 2) {
-    return { valid: false as const, error: "انتخاب شهر مقصد الزامی است." };
+    return { valid: false, error: "انتخاب شهر مقصد الزامی است." };
   }
   if (!data.address || data.address.length < 5) {
-    return { valid: false as const, error: "آدرس پستی کامل الزامی است." };
+    return { valid: false, error: "آدرس پستی کامل الزامی است." };
   }
   const postalCode = toLatinDigits(data.postalCode || "").replace(/\D/g, "");
   if (!postalCode || postalCode.length < 5) {
-    return { valid: false as const, error: "کد پستی معتبر الزامی است." };
-  }
-  if (!Array.isArray(data.selectedSizes) || data.selectedSizes.length === 0) {
-    return { valid: false as const, error: "حداقل یک سایز برای چاپ باید انتخاب شود." };
-  }
-  const paperFormat = (data.paperFormat || "").trim();
-  if (!paperFormat) {
-    return { valid: false as const, error: "نوع کاغذ چاپ (A0_PLOTTER یا A4_TILED) الزامی است." };
+    return { valid: false, error: "کد پستی معتبر الزامی است." };
   }
 
   return {
-    valid: true as const,
+    valid: true,
     shipping: {
       recipientName: data.recipientName,
       recipientPhone: phone,
@@ -87,16 +86,14 @@ function validatePrintShippingFields(
       city: data.city,
       address: data.address,
       postalCode,
-      selectedSizes: data.selectedSizes,
-      paperFormat,
     },
   };
 }
 
 /**
  * POST /api/checkout/sandbox
- * Simulates Iranian payment gateway transaction callback.
- * Supports DIGITAL and PRINTED delivery formats with atomic Purchase, PrintOrder, and Ledger updates.
+ * Supports both single-pattern checkout ({ patternId, deliveryFormat, ... })
+ * and multi-item cart checkout ({ items: [...], ... }) with single postal shipping fee.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -122,10 +119,30 @@ export async function POST(req: NextRequest) {
     }
 
     const reqData = parseResult.data;
-    const { patternId, action, deliveryFormat } = reqData;
+    const isCartPayload = Array.isArray(reqData.items) && reqData.items.length > 0;
+
+    const requestedItems = isCartPayload
+      ? reqData.items!
+      : reqData.patternId
+      ? [
+          {
+            patternId: reqData.patternId,
+            deliveryFormat: reqData.deliveryFormat,
+            selectedSizes: reqData.selectedSizes,
+            paperFormat: reqData.paperFormat,
+          },
+        ]
+      : [];
+
+    if (requestedItems.length === 0) {
+      return NextResponse.json(
+        { success: false, error: "شناسه الگو یا آیتم‌های سبد خرید الزامی است." },
+        { status: 400 }
+      );
+    }
 
     // Handle payment simulation cancellation
-    if (action === "CANCEL") {
+    if (reqData.action === "CANCEL") {
       return NextResponse.json(
         {
           success: false,
@@ -137,50 +154,77 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Retrieve pattern and creator details
-    const pattern = await prisma.patternProduct.findFirst({
-      where: { OR: [{ id: patternId }, { slug: patternId }] },
+    // Deduplicate requested items by patternId
+    const dedupMap = new Map<string, (typeof requestedItems)[number]>();
+    for (const item of requestedItems) {
+      dedupMap.set(item.patternId, item);
+    }
+    const uniqueRequested = Array.from(dedupMap.values());
+
+    // Fetch all referenced patterns
+    const identifiers = uniqueRequested.map((i) => i.patternId);
+    const dbPatterns = await prisma.patternProduct.findMany({
+      where: {
+        OR: [{ id: { in: identifiers } }, { slug: { in: identifiers } }],
+      },
       include: { creator: true },
     });
 
-    if (!pattern) {
+    const resolvedPatterns = uniqueRequested.map((reqItem) => {
+      const pattern = dbPatterns.find(
+        (p) => p.id === reqItem.patternId || p.slug === reqItem.patternId
+      );
+      return { reqItem, pattern };
+    });
+
+    const missing = resolvedPatterns.find((r) => !r.pattern);
+    if (missing) {
       return NextResponse.json(
         { success: false, error: "الگوی مورد نظر یافت نشد." },
         { status: 404 }
       );
     }
 
-    // Check if buyer already owns this pattern
-    const existingPurchase = await prisma.purchase.findFirst({
-      where: {
-        userId: buyerId,
-        patternId: pattern.id,
-        status: "COMPLETED",
-      },
-    });
+    // Validate print-enabled & sizes for any PRINTED items
+    const hasPrintedItems = resolvedPatterns.some(
+      (r) => r.reqItem.deliveryFormat === "PRINTED"
+    );
 
-    // If DIGITAL and already owned, return existing ownership cleanly
-    if (deliveryFormat === "DIGITAL" && existingPurchase) {
-      return NextResponse.json({
-        success: true,
-        alreadyOwned: true,
-        message: "این الگو قبلاً توسط شما خریداری شده است.",
-        purchaseId: existingPurchase.id,
-        transactionRef: existingPurchase.transactionRef,
-      });
-    }
-
-    // Validate print-on-demand shipping payload if PRINTED
-    let shippingInfo: PrintShippingInfo | null = null;
-    if (deliveryFormat === "PRINTED") {
-      if (!pattern.printEnabled) {
-        return NextResponse.json(
-          { success: false, error: "سفارش نسخه چاپی برای این الگو فعال نمی‌باشد." },
-          { status: 400 }
-        );
+    let shippingInfo: ShippingDetails | null = null;
+    if (hasPrintedItems) {
+      for (const { reqItem, pattern } of resolvedPatterns) {
+        if (reqItem.deliveryFormat !== "PRINTED") continue;
+        if (!pattern!.printEnabled) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `سفارش نسخه چاپی برای الگوی «${pattern!.title}» فعال نمی‌باشد.`,
+            },
+            { status: 400 }
+          );
+        }
+        if (!Array.isArray(reqItem.selectedSizes) || reqItem.selectedSizes.length === 0) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `حداقل یک سایز برای چاپ الگوی «${pattern!.title}» انتخاب کنید.`,
+            },
+            { status: 400 }
+          );
+        }
+        const paperFormat = (reqItem.paperFormat || "").trim();
+        if (!paperFormat) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: "نوع کاغذ چاپ (A0_PLOTTER یا A4_BOOKLET) الزامی است.",
+            },
+            { status: 400 }
+          );
+        }
       }
 
-      const validation = validatePrintShippingFields(reqData);
+      const validation = validateSharedShippingFields(reqData);
       if (!validation.valid) {
         return NextResponse.json(
           { success: false, error: validation.error },
@@ -190,107 +234,138 @@ export async function POST(req: NextRequest) {
       shippingInfo = validation.shipping;
     }
 
-    const { trackingCode, refNumber, transactionRef } = generateMockGatewayMetadata();
-
-    // =========================================================================
-    // CASE A: Buyer ALREADY owns DIGITAL -> order PRINTED PrintOrder only
-    // =========================================================================
-    if (deliveryFormat === "PRINTED" && existingPurchase && shippingInfo) {
-      const printCost = pattern.printAddonPrice;
-      const shippingCost = PRINT_SHIPPING_COST_TOMAN;
-      const totalPaid = printCost + shippingCost;
-      const creatorPrintRoyalty = Math.floor(printCost * PRINT_ROYALTY_RATE);
-
-      const printResult = await prisma.$transaction(async (tx) => {
-        const printOrder = await tx.printOrder.create({
-          data: {
-            userId: buyerId,
-            patternId: pattern.id,
-            purchaseId: existingPurchase.id,
-            selectedSizes: shippingInfo.selectedSizes,
-            paperFormat: shippingInfo.paperFormat,
-            recipientName: shippingInfo.recipientName,
-            recipientPhone: shippingInfo.recipientPhone,
-            province: shippingInfo.province,
-            city: shippingInfo.city,
-            address: shippingInfo.address,
-            postalCode: shippingInfo.postalCode,
-            printCost,
-            shippingCost,
-            totalPaid,
-            status: "PENDING_PRINT",
-            trackingCode: `PRT-${trackingCode}`,
-          },
-        });
-
-        if (creatorPrintRoyalty > 0) {
-          const creator = await tx.user.findUnique({
-            where: { id: pattern.creatorId },
-            select: { walletBalance: true },
-          });
-          const newBalance = (creator?.walletBalance ?? 0) + creatorPrintRoyalty;
-
-          await tx.user.update({
-            where: { id: pattern.creatorId },
-            data: { walletBalance: newBalance },
-          });
-
-          await tx.walletTransaction.create({
-            data: {
-              userId: pattern.creatorId,
-              amount: creatorPrintRoyalty,
-              type: "CREDIT",
-              balanceAfter: newBalance,
-              referenceId: printOrder.id,
-              description: `حق‌تالیف ۱۵٪ سفارش چاپ الگوی «${pattern.title}» (کد پیگیری: ${trackingCode})`,
-            },
-          });
-        }
-
-        return { printOrder };
-      });
-
-      return NextResponse.json({
-        success: true,
+    // Check existing ownership for all patterns
+    const patternIds = resolvedPatterns.map((r) => r.pattern!.id);
+    const existingPurchases = await prisma.purchase.findMany({
+      where: {
+        userId: buyerId,
+        patternId: { in: patternIds },
         status: "COMPLETED",
-        deliveryFormat: "PRINTED",
-        alreadyOwnedDigital: true,
-        purchaseId: existingPurchase.id,
-        printOrderId: printResult.printOrder.id,
-        printOrder: printResult.printOrder,
-        patternId: pattern.id,
-        buyerId,
-        patternPriceToman: 0,
-        printCostToman: printCost,
-        shippingCostToman: shippingCost,
-        totalPriceToman: totalPaid,
-        creatorEarningsToman: creatorPrintRoyalty,
-        creatorPrintRoyaltyToman: creatorPrintRoyalty,
-        platformFeeToman: 0,
-        transactionRef,
-        trackingCode,
-        gatewayRefNumber: refNumber,
-        gateway: "SAMAN_ELECTRONIC_PAYMENT_SIMULATOR",
-        message: "سفارش چاپ پلاتر الگو با موفقیت ثبت شد و به صف چاپ ارسال گردید.",
-      });
+      },
+    });
+    const existingByPatternId = new Map(
+      existingPurchases.map((p) => [p.patternId, p])
+    );
+
+    // Preserve exact single-item response when single DIGITAL item already owned
+    if (
+      !isCartPayload &&
+      resolvedPatterns.length === 1 &&
+      resolvedPatterns[0].reqItem.deliveryFormat === "DIGITAL"
+    ) {
+      const onlyPattern = resolvedPatterns[0].pattern!;
+      const existing = existingByPatternId.get(onlyPattern.id);
+      if (existing) {
+        return NextResponse.json({
+          success: true,
+          alreadyOwned: true,
+          deliveryFormat: "DIGITAL",
+          patternId: onlyPattern.id,
+          message: "این الگو قبلاً توسط شما خریداری شده است.",
+          purchaseId: existing.id,
+          transactionRef: existing.transactionRef,
+          items: [
+            {
+              patternId: onlyPattern.id,
+              slug: onlyPattern.slug,
+              title: onlyPattern.title,
+              supportedSizes: onlyPattern.supportedSizes,
+              fileFormats: onlyPattern.fileFormats,
+              deliveryFormat: "DIGITAL",
+              alreadyOwnedDigital: true,
+              purchaseId: existing.id,
+            },
+          ],
+        });
+      }
     }
 
-    // =========================================================================
-    // CASE B: New DIGITAL Purchase (Free or Paid)
-    // =========================================================================
-    if (deliveryFormat === "DIGITAL") {
-      const totalPrice = pattern.price;
+    const { trackingCode, refNumber, transactionRef } =
+      generateMockGatewayMetadata();
+    const isSingleItem = resolvedPatterns.length === 1;
 
-      if (totalPrice === 0) {
-        const freeTransactionRef = `FREE-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-        const purchase = await prisma.$transaction(async (tx) => {
-          const p = await tx.purchase.create({
+    const txSummary = await prisma.$transaction(async (tx) => {
+      const creatorBalances = new Map<string, number>();
+      let adminBalanceCache: { id: string; walletBalance: number } | null | undefined;
+
+      const getCreatorBalance = async (creatorId: string) => {
+        if (creatorBalances.has(creatorId)) {
+          return creatorBalances.get(creatorId)!;
+        }
+        const c = await tx.user.findUnique({
+          where: { id: creatorId },
+          select: { walletBalance: true },
+        });
+        const bal = c?.walletBalance ?? 0;
+        creatorBalances.set(creatorId, bal);
+        return bal;
+      };
+
+      const setCreatorBalance = async (creatorId: string, nextBal: number) => {
+        creatorBalances.set(creatorId, nextBal);
+        await tx.user.update({
+          where: { id: creatorId },
+          data: { walletBalance: nextBal },
+        });
+      };
+
+      const getAdminUser = async () => {
+        if (adminBalanceCache !== undefined) return adminBalanceCache;
+        adminBalanceCache = await tx.user.findFirst({
+          where: { role: "ADMIN" },
+          select: { id: true, walletBalance: true },
+        });
+        return adminBalanceCache;
+      };
+
+      let totalDigitalPaid = 0;
+      let totalPrintCost = 0;
+      let totalShippingPaid = 0;
+      let totalCreatorEarnings = 0;
+      let totalCreatorPrintRoyalty = 0;
+      let totalPlatformFee = 0;
+      let shippingAssigned = false;
+
+      const createdPrintOrders: any[] = [];
+      const receiptItems: Array<{
+        patternId: string;
+        slug: string;
+        title: string;
+        supportedSizes: string[];
+        fileFormats: string[];
+        deliveryFormat: "DIGITAL" | "PRINTED";
+        alreadyOwnedDigital: boolean;
+        purchaseId: string;
+        printOrderId?: string;
+        digitalPaidToman: number;
+        printCostToman: number;
+      }> = [];
+
+      for (let idx = 0; idx < resolvedPatterns.length; idx++) {
+        const { reqItem, pattern: pat } = resolvedPatterns[idx];
+        const pattern = pat!;
+        const existingPurchase = existingByPatternId.get(pattern.id);
+        const itemTxRef =
+          pattern.price === 0 && !existingPurchase
+            ? `FREE-${Date.now().toString(36).toUpperCase()}-${Math.floor(
+                1000 + Math.random() * 9000
+              )}-${idx}`
+            : isSingleItem
+            ? transactionRef
+            : `${transactionRef}-${idx + 1}`;
+
+        let activePurchase = existingPurchase;
+        let digitalPaidToman = 0;
+
+        if (!activePurchase) {
+          digitalPaidToman = pattern.price;
+          activePurchase = await tx.purchase.create({
             data: {
               userId: buyerId,
               patternId: pattern.id,
-              pricePaid: 0,
-              deliveryFormat: "DIGITAL",
-              transactionRef: freeTransactionRef,
+              pricePaid: digitalPaidToman,
+              deliveryFormat: reqItem.deliveryFormat,
+              transactionRef: itemTxRef,
               status: "COMPLETED",
             },
           });
@@ -300,276 +375,196 @@ export async function POST(req: NextRequest) {
             data: { salesCount: { increment: 1 } },
           });
 
-          return p;
-        });
+          if (digitalPaidToman > 0) {
+            const split = calculatePurchaseSplit(digitalPaidToman);
+            totalDigitalPaid += digitalPaidToman;
+            totalCreatorEarnings += split.creatorEarningsToman;
+            totalPlatformFee += split.platformFeeToman;
 
-        return NextResponse.json({
-          success: true,
-          status: "COMPLETED",
-          deliveryFormat: "DIGITAL",
-          purchaseId: purchase.id,
-          patternId: pattern.id,
-          buyerId,
-          totalPriceToman: 0,
-          creatorEarningsToman: 0,
-          platformFeeToman: 0,
-          transactionRef: freeTransactionRef,
-          message: "الگوی رایگان با موفقیت به کتابخانه شما افزوده شد.",
-        });
-      }
+            let cBal = await getCreatorBalance(pattern.creatorId);
+            cBal += split.creatorEarningsToman;
+            await setCreatorBalance(pattern.creatorId, cBal);
 
-      const split = calculatePurchaseSplit(totalPrice);
+            await tx.walletTransaction.create({
+              data: {
+                userId: pattern.creatorId,
+                amount: split.creatorEarningsToman,
+                type: "CREDIT",
+                balanceAfter: cBal,
+                referenceId: activePurchase.id,
+                description: `سهم فروش ۸۰٪ الگوی «${pattern.title}» (کد پیگیری: ${trackingCode})`,
+              },
+            });
 
-      const transactionResult = await prisma.$transaction(async (tx) => {
-        const purchase = await tx.purchase.create({
-          data: {
-            userId: buyerId,
-            patternId: pattern.id,
-            pricePaid: totalPrice,
-            deliveryFormat: "DIGITAL",
-            transactionRef,
-            status: "COMPLETED",
-          },
-        });
-
-        const creator = await tx.user.findUnique({
-          where: { id: pattern.creatorId },
-          select: { id: true, walletBalance: true },
-        });
-        const creatorNewBalance = (creator?.walletBalance ?? 0) + split.creatorEarningsToman;
-
-        await tx.user.update({
-          where: { id: pattern.creatorId },
-          data: { walletBalance: creatorNewBalance },
-        });
-
-        const creatorLedger = await tx.walletTransaction.create({
-          data: {
-            userId: pattern.creatorId,
-            amount: split.creatorEarningsToman,
-            type: "CREDIT",
-            balanceAfter: creatorNewBalance,
-            referenceId: purchase.id,
-            description: `سهم فروش ۸۰٪ الگوی «${pattern.title}» (کد پیگیری: ${trackingCode})`,
-          },
-        });
-
-        const adminUser = await tx.user.findFirst({
-          where: { role: "ADMIN" },
-          select: { id: true, walletBalance: true },
-        });
-
-        let platformLedger;
-        if (adminUser) {
-          const adminNewBalance = adminUser.walletBalance + split.platformFeeToman;
-          await tx.user.update({
-            where: { id: adminUser.id },
-            data: { walletBalance: adminNewBalance },
-          });
-
-          platformLedger = await tx.walletTransaction.create({
-            data: {
-              userId: adminUser.id,
-              amount: split.platformFeeToman,
-              type: "COMMISSION",
-              balanceAfter: adminNewBalance,
-              referenceId: purchase.id,
-              description: `کارمزد پلتفرم ۲۰٪ از فروش الگوی «${pattern.title}» (پیگیری: ${trackingCode})`,
-            },
-          });
-        } else {
-          platformLedger = await tx.walletTransaction.create({
-            data: {
-              userId: pattern.creatorId,
-              amount: split.platformFeeToman,
-              type: "COMMISSION",
-              balanceAfter: creatorNewBalance,
-              referenceId: purchase.id,
-              description: `کارمزد پلتفرم ۲۰٪ کسر شده از فروش الگوی «${pattern.title}»`,
-            },
-          });
+            if (split.platformFeeToman > 0) {
+              const adminUser = await getAdminUser();
+              if (adminUser) {
+                const nextAdminBal = adminUser.walletBalance + split.platformFeeToman;
+                adminUser.walletBalance = nextAdminBal;
+                await tx.user.update({
+                  where: { id: adminUser.id },
+                  data: { walletBalance: nextAdminBal },
+                });
+                await tx.walletTransaction.create({
+                  data: {
+                    userId: adminUser.id,
+                    amount: split.platformFeeToman,
+                    type: "COMMISSION",
+                    balanceAfter: nextAdminBal,
+                    referenceId: activePurchase.id,
+                    description: `کارمزد پلتفرم ۲۰٪ از فروش الگوی «${pattern.title}» (پیگیری: ${trackingCode})`,
+                  },
+                });
+              } else {
+                await tx.walletTransaction.create({
+                  data: {
+                    userId: pattern.creatorId,
+                    amount: split.platformFeeToman,
+                    type: "COMMISSION",
+                    balanceAfter: cBal,
+                    referenceId: activePurchase.id,
+                    description: `کارمزد پلتفرم ۲۰٪ کسر شده از فروش الگوی «${pattern.title}»`,
+                  },
+                });
+              }
+            }
+          }
         }
 
-        await tx.patternProduct.update({
-          where: { id: pattern.id },
-          data: { salesCount: { increment: 1 } },
-        });
+        let createdPrintOrder: any = null;
+        let itemPrintCost = 0;
 
-        return { purchase, creatorLedger, platformLedger };
-      });
+        if (reqItem.deliveryFormat === "PRINTED" && shippingInfo) {
+          itemPrintCost = pattern.printAddonPrice ?? DEFAULT_PRINT_ADDON_TOMAN;
+          const itemShippingCost = shippingAssigned ? 0 : SHIPPING_COST_TOMAN;
+          shippingAssigned = true;
 
-      return NextResponse.json({
-        success: true,
-        status: "COMPLETED",
-        deliveryFormat: "DIGITAL",
-        purchaseId: transactionResult.purchase.id,
-        patternId: pattern.id,
-        buyerId,
-        totalPriceToman: totalPrice,
-        creatorEarningsToman: split.creatorEarningsToman,
-        platformFeeToman: split.platformFeeToman,
-        transactionRef,
-        trackingCode,
-        gatewayRefNumber: refNumber,
-        gateway: "SAMAN_ELECTRONIC_PAYMENT_SIMULATOR",
-        message: "پرداخت تستی با موفقیت انجام شد و الگو در کتابخانه شما فعال گردید.",
-      });
-    }
+          const printTotalForItem = itemPrintCost + itemShippingCost;
+          totalPrintCost += itemPrintCost;
+          totalShippingPaid += itemShippingCost;
 
-    // =========================================================================
-    // CASE C: New buyer chooses PRINTED (atomic Purchase + PrintOrder + 80/20 + 15% print royalty)
-    // =========================================================================
-    const patternPrice = pattern.price;
-    const printCost = pattern.printAddonPrice;
-    const shippingCost = PRINT_SHIPPING_COST_TOMAN;
-    const printOrderTotal = printCost + shippingCost;
-    const grandTotalPaid = patternPrice + printOrderTotal;
-
-    const split = calculatePurchaseSplit(patternPrice);
-    const creatorPrintRoyalty = Math.floor(printCost * PRINT_ROYALTY_RATE);
-    const totalCreatorCredit = split.creatorEarningsToman + creatorPrintRoyalty;
-
-    const printedResult = await prisma.$transaction(async (tx) => {
-      const purchase = await tx.purchase.create({
-        data: {
-          userId: buyerId,
-          patternId: pattern.id,
-          pricePaid: patternPrice,
-          deliveryFormat: "PRINTED",
-          transactionRef,
-          status: "COMPLETED",
-        },
-      });
-
-      const printOrder = await tx.printOrder.create({
-        data: {
-          userId: buyerId,
-          patternId: pattern.id,
-          purchaseId: purchase.id,
-          selectedSizes: shippingInfo!.selectedSizes,
-          paperFormat: shippingInfo!.paperFormat,
-          recipientName: shippingInfo!.recipientName,
-          recipientPhone: shippingInfo!.recipientPhone,
-          province: shippingInfo!.province,
-          city: shippingInfo!.city,
-          address: shippingInfo!.address,
-          postalCode: shippingInfo!.postalCode,
-          printCost,
-          shippingCost,
-          totalPaid: printOrderTotal,
-          status: "PENDING_PRINT",
-          trackingCode: `PRT-${trackingCode}`,
-        },
-      });
-
-      const creator = await tx.user.findUnique({
-        where: { id: pattern.creatorId },
-        select: { id: true, walletBalance: true },
-      });
-      let runningCreatorBalance = creator?.walletBalance ?? 0;
-
-      if (totalCreatorCredit > 0) {
-        await tx.user.update({
-          where: { id: pattern.creatorId },
-          data: { walletBalance: runningCreatorBalance + totalCreatorCredit },
-        });
-      }
-
-      if (split.creatorEarningsToman > 0) {
-        runningCreatorBalance += split.creatorEarningsToman;
-        await tx.walletTransaction.create({
-          data: {
-            userId: pattern.creatorId,
-            amount: split.creatorEarningsToman,
-            type: "CREDIT",
-            balanceAfter: runningCreatorBalance,
-            referenceId: purchase.id,
-            description: `سهم فروش ۸۰٪ الگوی «${pattern.title}» (کد پیگیری: ${trackingCode})`,
-          },
-        });
-      }
-
-      if (creatorPrintRoyalty > 0) {
-        runningCreatorBalance += creatorPrintRoyalty;
-        await tx.walletTransaction.create({
-          data: {
-            userId: pattern.creatorId,
-            amount: creatorPrintRoyalty,
-            type: "CREDIT",
-            balanceAfter: runningCreatorBalance,
-            referenceId: printOrder.id,
-            description: `حق‌تالیف ۱۵٪ سفارش چاپ الگوی «${pattern.title}» (کد پیگیری: ${trackingCode})`,
-          },
-        });
-      }
-
-      if (split.platformFeeToman > 0) {
-        const adminUser = await tx.user.findFirst({
-          where: { role: "ADMIN" },
-          select: { id: true, walletBalance: true },
-        });
-
-        if (adminUser) {
-          const adminNewBalance = adminUser.walletBalance + split.platformFeeToman;
-          await tx.user.update({
-            where: { id: adminUser.id },
-            data: { walletBalance: adminNewBalance },
-          });
-
-          await tx.walletTransaction.create({
+          createdPrintOrder = await tx.printOrder.create({
             data: {
-              userId: adminUser.id,
-              amount: split.platformFeeToman,
-              type: "COMMISSION",
-              balanceAfter: adminNewBalance,
-              referenceId: purchase.id,
-              description: `کارمزد پلتفرم ۲۰٪ از فروش الگوی «${pattern.title}» (پیگیری: ${trackingCode})`,
+              userId: buyerId,
+              patternId: pattern.id,
+              purchaseId: activePurchase.id,
+              selectedSizes: reqItem.selectedSizes!,
+              paperFormat: (reqItem.paperFormat || "A0_PLOTTER").trim(),
+              recipientName: shippingInfo.recipientName,
+              recipientPhone: shippingInfo.recipientPhone,
+              province: shippingInfo.province,
+              city: shippingInfo.city,
+              address: shippingInfo.address,
+              postalCode: shippingInfo.postalCode,
+              printCost: itemPrintCost,
+              shippingCost: itemShippingCost,
+              totalPaid: printTotalForItem,
+              status: "PENDING_PRINT",
+              trackingCode: `PRT-${trackingCode}`,
             },
           });
-        } else {
-          await tx.walletTransaction.create({
-            data: {
-              userId: pattern.creatorId,
-              amount: split.platformFeeToman,
-              type: "COMMISSION",
-              balanceAfter: runningCreatorBalance,
-              referenceId: purchase.id,
-              description: `کارمزد پلتفرم ۲۰٪ کسر شده از فروش الگوی «${pattern.title}»`,
-            },
-          });
+          createdPrintOrders.push(createdPrintOrder);
+
+          const creatorPrintRoyalty = Math.floor(itemPrintCost * PRINT_ROYALTY_RATE);
+          if (creatorPrintRoyalty > 0) {
+            totalCreatorPrintRoyalty += creatorPrintRoyalty;
+            totalCreatorEarnings += creatorPrintRoyalty;
+            let cBal = await getCreatorBalance(pattern.creatorId);
+            cBal += creatorPrintRoyalty;
+            await setCreatorBalance(pattern.creatorId, cBal);
+
+            await tx.walletTransaction.create({
+              data: {
+                userId: pattern.creatorId,
+                amount: creatorPrintRoyalty,
+                type: "CREDIT",
+                balanceAfter: cBal,
+                referenceId: createdPrintOrder.id,
+                description: `حق‌تالیف ۱۵٪ سفارش چاپ الگوی «${pattern.title}» (کد پیگیری: ${trackingCode})`,
+              },
+            });
+          }
         }
+
+        receiptItems.push({
+          patternId: pattern.id,
+          slug: pattern.slug,
+          title: pattern.title,
+          supportedSizes: pattern.supportedSizes,
+          fileFormats: pattern.fileFormats,
+          deliveryFormat: reqItem.deliveryFormat,
+          alreadyOwnedDigital: Boolean(existingPurchase),
+          purchaseId: activePurchase.id,
+          ...(createdPrintOrder ? { printOrderId: createdPrintOrder.id } : {}),
+          digitalPaidToman: digitalPaidToman,
+          printCostToman: itemPrintCost,
+        });
       }
 
-      await tx.patternProduct.update({
-        where: { id: pattern.id },
-        data: { salesCount: { increment: 1 } },
-      });
-
-      return { purchase, printOrder };
+      return {
+        totalDigitalPaid,
+        totalPrintCost,
+        totalShippingPaid,
+        grandTotalPaid: totalDigitalPaid + totalPrintCost + totalShippingPaid,
+        totalCreatorEarnings,
+        totalCreatorPrintRoyalty,
+        totalPlatformFee,
+        createdPrintOrders,
+        receiptItems,
+      };
     });
+
+    const firstItem = txSummary.receiptItems[0];
+    const firstPrintOrder = txSummary.createdPrintOrders[0] || null;
+    const overallDeliveryFormat: "DIGITAL" | "PRINTED" =
+      txSummary.createdPrintOrders.length > 0 ? "PRINTED" : "DIGITAL";
+
+    let successMessage =
+      "پرداخت تستی با موفقیت انجام شد و الگو در کتابخانه شما فعال گردید.";
+    if (txSummary.grandTotalPaid === 0 && !hasPrintedItems) {
+      successMessage =
+        resolvedPatterns.length > 1
+          ? "الگوهای انتخاب‌شده با موفقیت به کتابخانه شما افزوده شدند."
+          : "الگوی رایگان با موفقیت به کتابخانه شما افزوده شد.";
+    } else if (hasPrintedItems) {
+      successMessage =
+        txSummary.receiptItems.length > 1
+          ? "سفارش شما ثبت شد؛ فایل‌های دیجیتال در کتابخانه فعال گردیدند و نسخه پرینت‌شده یکجا ارسال می‌شود."
+          : "خرید الگو و سفارش چاپ پلاتر با موفقیت ثبت شد و فایل دیجیتال نیز در کتابخانه شما فعال گردید.";
+    }
 
     return NextResponse.json({
       success: true,
       status: "COMPLETED",
-      deliveryFormat: "PRINTED",
-      purchaseId: printedResult.purchase.id,
-      printOrderId: printedResult.printOrder.id,
-      printOrder: printedResult.printOrder,
-      patternId: pattern.id,
+      mode: isCartPayload && resolvedPatterns.length > 1 ? "CART" : "SINGLE",
+      deliveryFormat: overallDeliveryFormat,
+      alreadyOwnedDigital: isSingleItem ? firstItem.alreadyOwnedDigital : undefined,
+      purchaseId: firstItem.purchaseId,
+      ...(firstPrintOrder
+        ? {
+            printOrderId: firstPrintOrder.id,
+            printOrder: firstPrintOrder,
+          }
+        : {}),
+      printOrders: txSummary.createdPrintOrders,
+      items: txSummary.receiptItems,
+      patternId: firstItem.patternId,
       buyerId,
-      patternPriceToman: patternPrice,
-      printCostToman: printCost,
-      shippingCostToman: shippingCost,
-      totalPriceToman: grandTotalPaid,
-      creatorEarningsToman: totalCreatorCredit,
-      creatorDigitalEarningsToman: split.creatorEarningsToman,
-      creatorPrintRoyaltyToman: creatorPrintRoyalty,
-      platformFeeToman: split.platformFeeToman,
-      transactionRef,
+      patternPriceToman: txSummary.totalDigitalPaid,
+      printCostToman: txSummary.totalPrintCost,
+      shippingCostToman: txSummary.totalShippingPaid,
+      totalPriceToman: txSummary.grandTotalPaid,
+      creatorEarningsToman: txSummary.totalCreatorEarnings,
+      creatorPrintRoyaltyToman: txSummary.totalCreatorPrintRoyalty,
+      platformFeeToman: txSummary.totalPlatformFee,
+      transactionRef:
+        txSummary.grandTotalPaid === 0 && !hasPrintedItems && isSingleItem
+          ? `FREE-${Date.now().toString(36).toUpperCase()}`
+          : transactionRef,
       trackingCode,
       gatewayRefNumber: refNumber,
       gateway: "SAMAN_ELECTRONIC_PAYMENT_SIMULATOR",
-      message: "خرید الگو و سفارش چاپ پلاتر با موفقیت ثبت شد و فایل دیجیتال نیز در کتابخانه شما فعال گردید.",
+      message: successMessage,
     });
   } catch (error) {
     console.error("Sandbox checkout transaction error:", error);
@@ -580,10 +575,6 @@ export async function POST(req: NextRequest) {
   }
 }
 
-/**
- * GET /api/checkout/sandbox?transactionRef=...
- * Inspects transaction status for client confirmation.
- */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const transactionRef = searchParams.get("transactionRef");

@@ -16,16 +16,22 @@ import {
   AlertCircle,
   Palette,
   Briefcase,
-  KeyRound,
   RotateCw,
   Edit2,
   Clock,
+  ShoppingBag,
 } from "lucide-react";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = searchParams.get("callbackUrl") || "/creator";
+  const rawCallbackUrl = searchParams.get("callbackUrl");
+  const callbackUrl = rawCallbackUrl || "/marketplace";
+  const roleParam = searchParams.get("role")?.toUpperCase();
+
+  const isCreatorIntent =
+    roleParam === "CREATOR" || callbackUrl.startsWith("/creator");
+  const isCheckoutIntent = callbackUrl.startsWith("/checkout");
 
   const [activeTab, setActiveTab] = useState<"LOGIN" | "REGISTER">("LOGIN");
   const [loginMode, setLoginMode] = useState<"OTP" | "PASSWORD">("OTP");
@@ -46,12 +52,14 @@ function LoginForm() {
   const [loginIdentifier, setLoginIdentifier] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
 
-  // Register form states
+  // Register form states — buyer-first default ("USER") unless explicitly entering creator flow
   const [regName, setRegName] = useState("");
   const [regEmail, setRegEmail] = useState("");
   const [regPhone, setRegPhone] = useState("");
   const [regPassword, setRegPassword] = useState("");
-  const [regRole, setRegRole] = useState<"CREATOR" | "USER">("CREATOR");
+  const [regRole, setRegRole] = useState<"CREATOR" | "USER">(
+    isCreatorIntent ? "CREATOR" : "USER"
+  );
 
   // Timer Countdown Effect
   useEffect(() => {
@@ -143,11 +151,11 @@ function LoginForm() {
         setErrorMsg("کد تایید وارد شده نادرست است یا منقضی شده است.");
         setLoading(false);
       } else {
-        setSuccessMsg("احراز هویت موفق! در حال انتقال به داشبورد...");
+        setSuccessMsg("احراز هویت موفق! در حال انتقال...");
         setTimeout(() => {
           router.push(callbackUrl);
           router.refresh();
-        }, 700);
+        }, 500);
       }
     } catch (err) {
       console.error("OTP verify error:", err);
@@ -184,7 +192,7 @@ function LoginForm() {
         setTimeout(() => {
           router.push(callbackUrl);
           router.refresh();
-        }, 700);
+        }, 500);
       }
     } catch (err) {
       console.error("Password sign in error:", err);
@@ -217,7 +225,7 @@ function LoginForm() {
         setTimeout(() => {
           router.push(callbackUrl);
           router.refresh();
-        }, 600);
+        }, 500);
       }
     } catch {
       setErrorMsg("خطا در برقراری ارتباط");
@@ -275,7 +283,7 @@ function LoginForm() {
         setTimeout(() => {
           router.push(callbackUrl);
           router.refresh();
-        }, 800);
+        }, 600);
       } else {
         setActiveTab("LOGIN");
         setLoginMode("PASSWORD");
@@ -295,23 +303,35 @@ function LoginForm() {
         {/* Brand Header */}
         <div className="text-center space-y-2">
           <Link href="/" className="inline-flex items-center gap-2.5 group">
-            <div className="h-12 w-12 rounded-2xl bg-teal-600 text-white flex items-center justify-center shadow-lg shadow-teal-600/20 group-hover:scale-105 transition-transform">
+            <div className="h-12 w-12 rounded-2xl bg-primary text-primary-foreground flex items-center justify-center shadow-lg shadow-primary/20 group-hover:scale-105 transition-transform">
               <Scissors className="h-6 w-6 transform -rotate-45" />
             </div>
             <div className="text-right">
               <div className="text-2xl font-black text-slate-900 dark:text-white">دوز</div>
-              <div className="text-xs text-slate-500 font-medium">استودیو الگوسازی پارامتریک</div>
+              <div className="text-xs text-slate-500 font-medium">بازار الگو و استودیو خیاطی</div>
             </div>
           </Link>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white pt-2">
-            {activeTab === "LOGIN" ? "ورود به حساب کاربری" : "ثبت‌نام در سامانه دوز"}
+            {activeTab === "LOGIN" ? "ورود به حساب کاربری" : "ثبت‌نام سریع در دوز"}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {activeTab === "LOGIN"
               ? "ورود آنی با کد یکبار مصرف ایمیل یا رمز عبور"
-              : "به جمع طراحان و شخصی‌دوزان تخصصی الگوسازی بپیوندید"}
+              : isCreatorIntent
+              ? "ساخت حساب طراح برای ثبت و فروش الگو در دوز"
+              : "خرید الگو، دسترسی همیشگی به فایل‌ها و پیگیری سفارش‌های چاپی"}
           </p>
         </div>
+
+        {/* Checkout Flow Reassurance Banner */}
+        {isCheckoutIntent && (
+          <div className="p-3.5 rounded-2xl bg-primary/10 border border-primary/25 flex items-start gap-2.5 text-xs font-bold text-foreground">
+            <ShoppingBag className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+            <span>
+              اطلاعات سفارش و فرم شما محفوظ است؛ بلافاصله پس از ورود به صفحه پرداخت برمی‌گردید.
+            </span>
+          </div>
+        )}
 
         {/* Tab Switcher: Login vs Register */}
         <div className="flex rounded-xl bg-slate-200/80 dark:bg-slate-800 p-1">
@@ -324,7 +344,7 @@ function LoginForm() {
             }}
             className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
               activeTab === "LOGIN"
-                ? "bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-sm"
+                ? "bg-white dark:bg-slate-900 text-primary shadow-sm"
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
             }`}
           >
@@ -339,7 +359,7 @@ function LoginForm() {
             }}
             className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
               activeTab === "REGISTER"
-                ? "bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-sm"
+                ? "bg-white dark:bg-slate-900 text-primary shadow-sm"
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
             }`}
           >
@@ -385,14 +405,14 @@ function LoginForm() {
                   }}
                   className={`text-xs font-bold pb-1.5 flex items-center gap-1.5 transition-colors relative ${
                     loginMode === "OTP"
-                      ? "text-teal-600 dark:text-teal-400"
+                      ? "text-primary"
                       : "text-slate-400 hover:text-slate-600"
                   }`}
                 >
                   <Mail className="h-4 w-4" />
                   <span>کد یکبار مصرف ایمیل (OTP)</span>
                   {loginMode === "OTP" && (
-                    <span className="absolute bottom-[-13px] right-0 left-0 h-0.5 bg-teal-600 rounded-full" />
+                    <span className="absolute bottom-[-13px] right-0 left-0 h-0.5 bg-primary rounded-full" />
                   )}
                 </button>
 
@@ -404,14 +424,14 @@ function LoginForm() {
                   }}
                   className={`text-xs font-bold pb-1.5 flex items-center gap-1.5 transition-colors relative ${
                     loginMode === "PASSWORD"
-                      ? "text-teal-600 dark:text-teal-400"
+                      ? "text-primary"
                       : "text-slate-400 hover:text-slate-600"
                   }`}
                 >
                   <Lock className="h-4 w-4" />
-                  <span>رمز عبور</span>
+                  <span>ایمیل / موبایل و رمز عبور</span>
                   {loginMode === "PASSWORD" && (
-                    <span className="absolute bottom-[-13px] right-0 left-0 h-0.5 bg-teal-600 rounded-full" />
+                    <span className="absolute bottom-[-13px] right-0 left-0 h-0.5 bg-primary rounded-full" />
                   )}
                 </button>
               </div>
@@ -432,21 +452,21 @@ function LoginForm() {
                             value={otpEmail}
                             onChange={(e) => setOtpEmail(e.target.value)}
                             placeholder="your-name@example.com"
-                            className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 font-sans"
+                            className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary font-sans"
                             required
                             autoFocus
                           />
                           <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
                         </div>
                         <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
-                          یک کد ۶ رقمی امن جهت تایید و ورود به این آدرس ارسال خواهد شد.
+                          اگر هنوز حساب ندارید، با همین کد تایید ۶ رقمی حساب کاربری شما خودکار ساخته می‌شود.
                         </p>
                       </div>
 
                       <button
                         type="submit"
                         disabled={loading}
-                        className="w-full py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-extrabold text-sm shadow-md shadow-teal-600/20 transition-all flex items-center justify-center gap-2"
+                        className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground font-extrabold text-sm shadow-md shadow-primary/20 transition-all flex items-center justify-center gap-2"
                       >
                         {loading ? "در حال ارسال کد..." : "ارسال کد تایید به ایمیل"}
                         {!loading && <ArrowRight className="h-4 w-4 transform rotate-180" />}
@@ -456,7 +476,7 @@ function LoginForm() {
                     <form onSubmit={handleVerifyOtp} className="space-y-4">
                       <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60 flex items-center justify-between text-xs">
                         <div className="flex items-center gap-2">
-                          <Mail className="h-4 w-4 text-teal-600" />
+                          <Mail className="h-4 w-4 text-primary" />
                           <span className="font-mono text-slate-700 dark:text-slate-300">{otpEmail}</span>
                         </div>
                         <button
@@ -466,7 +486,7 @@ function LoginForm() {
                             setOtpCode("");
                             setErrorMsg(null);
                           }}
-                          className="text-teal-600 dark:text-teal-400 font-bold hover:underline flex items-center gap-1"
+                          className="text-primary font-bold hover:underline flex items-center gap-1"
                         >
                           <Edit2 className="h-3 w-3" />
                           <span>تغییر</span>
@@ -485,7 +505,7 @@ function LoginForm() {
                           value={otpCode}
                           onChange={(e) => setOtpCode(e.target.value)}
                           placeholder="______"
-                          className="w-full py-3 px-4 rounded-xl border-2 border-teal-500/50 bg-teal-50/20 dark:bg-slate-950 text-slate-900 dark:text-white text-center font-mono text-2xl font-black tracking-[0.5em] focus:outline-none focus:border-teal-600"
+                          className="w-full py-3 px-4 rounded-xl border-2 border-primary/50 bg-primary/5 dark:bg-slate-950 text-slate-900 dark:text-white text-center font-mono text-2xl font-black tracking-[0.5em] focus:outline-none focus:border-primary"
                           autoFocus
                           required
                         />
@@ -496,7 +516,7 @@ function LoginForm() {
                         <div className="flex items-center gap-1.5">
                           <Clock className="h-3.5 w-3.5 text-slate-400" />
                           <span>زمان اعتبار:</span>
-                          <span className="font-mono font-bold text-teal-600 dark:text-teal-400">
+                          <span className="font-mono font-bold text-primary">
                             {formatTimer(countdown)}
                           </span>
                         </div>
@@ -505,7 +525,7 @@ function LoginForm() {
                           type="button"
                           disabled={isTimerRunning || loading}
                           onClick={() => handleSendOtp()}
-                          className="font-bold text-teal-600 dark:text-teal-400 hover:underline disabled:opacity-40 disabled:no-underline flex items-center gap-1"
+                          className="font-bold text-primary hover:underline disabled:opacity-40 disabled:no-underline flex items-center gap-1"
                         >
                           <RotateCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
                           <span>ارسال مجدد کد</span>
@@ -515,7 +535,7 @@ function LoginForm() {
                       <button
                         type="submit"
                         disabled={loading || otpCode.length < 5}
-                        className="w-full py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-extrabold text-sm shadow-md shadow-teal-600/20 transition-all flex items-center justify-center gap-2"
+                        className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground font-extrabold text-sm shadow-md shadow-primary/20 transition-all flex items-center justify-center gap-2"
                       >
                         {loading ? "در حال اعتبارسنجی..." : "تایید و ورود به دوز"}
                         {!loading && <ArrowRight className="h-4 w-4 transform rotate-180" />}
@@ -538,8 +558,8 @@ function LoginForm() {
                         dir="ltr"
                         value={loginIdentifier}
                         onChange={(e) => setLoginIdentifier(e.target.value)}
-                        placeholder="creator@dooz.ir یا 09122222222"
-                        className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 font-sans"
+                        placeholder="tailor@dooz.ir یا 09121111111"
+                        className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary font-sans"
                         required
                       />
                       <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
@@ -557,7 +577,7 @@ function LoginForm() {
                         value={loginPassword}
                         onChange={(e) => setLoginPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                         required
                       />
                       <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
@@ -567,7 +587,7 @@ function LoginForm() {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-extrabold text-sm shadow-md shadow-teal-600/20 transition-all flex items-center justify-center gap-2"
+                    className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground font-extrabold text-sm shadow-md shadow-primary/20 transition-all flex items-center justify-center gap-2"
                   >
                     {loading ? "در حال پردازش..." : "ورود با رمز عبور"}
                     {!loading && <ArrowRight className="h-4 w-4 transform rotate-180" />}
@@ -588,7 +608,7 @@ function LoginForm() {
                     value={regName}
                     onChange={(e) => setRegName(e.target.value)}
                     placeholder="مثال: سارا محمدی"
-                    className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                     required
                   />
                   <User className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
@@ -606,7 +626,7 @@ function LoginForm() {
                     value={regEmail}
                     onChange={(e) => setRegEmail(e.target.value)}
                     placeholder="name@example.com"
-                    className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                     required
                   />
                   <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
@@ -624,7 +644,7 @@ function LoginForm() {
                     value={regPhone}
                     onChange={(e) => setRegPhone(e.target.value)}
                     placeholder="09120000000"
-                    className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                   <Phone className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
                 </div>
@@ -641,7 +661,7 @@ function LoginForm() {
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className="w-full px-4 py-2.5 pl-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                     required
                   />
                   <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
@@ -650,9 +670,21 @@ function LoginForm() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  نوع فعالیت شما در دوز
+                  نوع حساب کاربری شما
                 </label>
                 <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRegRole("USER")}
+                    className={`p-3 rounded-xl border text-xs font-bold flex flex-col items-center gap-1.5 transition-all ${
+                      regRole === "USER"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400"
+                    }`}
+                  >
+                    <Briefcase className="h-4 w-4" />
+                    <span>خریدار / خیاط و مزون</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setRegRole("CREATOR")}
@@ -665,25 +697,13 @@ function LoginForm() {
                     <Palette className="h-4 w-4" />
                     <span>طراح الگو و فروشنده</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setRegRole("USER")}
-                    className={`p-3 rounded-xl border text-xs font-bold flex flex-col items-center gap-1.5 transition-all ${
-                      regRole === "USER"
-                        ? "border-teal-500 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300"
-                        : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400"
-                    }`}
-                  >
-                    <Briefcase className="h-4 w-4" />
-                    <span>خیاط شخصی‌دوز / مزون</span>
-                  </button>
                 </div>
               </div>
 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-extrabold text-sm shadow-md shadow-teal-600/20 transition-all flex items-center justify-center gap-2"
+                className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground font-extrabold text-sm shadow-md shadow-primary/20 transition-all flex items-center justify-center gap-2"
               >
                 {loading ? "در حال ایجاد حساب..." : "تکمیل ثبت‌نام و ورود"}
                 {!loading && <Sparkles className="h-4 w-4" />}
@@ -699,20 +719,20 @@ function LoginForm() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
+                onClick={() => handleQuickLogin("tailor@dooz.ir", "Tailor123!")}
+                className="p-2.5 rounded-xl border border-primary/30 bg-primary/5 hover:bg-primary/10 text-foreground text-center transition-all"
+              >
+                <div className="text-xs font-black">استاد علی محمدی</div>
+                <div className="text-[10px] text-primary mt-0.5">خریدار / خیاط (USER)</div>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => handleQuickLogin("creator@dooz.ir", "Creator123!")}
                 className="p-2.5 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/50 dark:bg-teal-950/30 hover:bg-teal-100 text-teal-800 dark:text-teal-200 text-center transition-all"
               >
                 <div className="text-xs font-black">مهسا رادمنش</div>
                 <div className="text-[10px] text-teal-600 dark:text-teal-400 mt-0.5">طراح الگو (CREATOR)</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin("tailor@dooz.ir", "Tailor123!")}
-                className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 text-slate-800 dark:text-slate-200 text-center transition-all"
-              >
-                <div className="text-xs font-black">استاد علی محمدی</div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">خیاط شخصی‌دوز (USER)</div>
               </button>
 
               <button

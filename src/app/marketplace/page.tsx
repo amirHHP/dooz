@@ -5,7 +5,7 @@ import { MarketplacePattern, SEEDED_PATTERNS } from '@/types/marketplace';
 import { resolvePatternImage } from '@/lib/pattern-image';
 import { MarketplaceFilterBar } from '@/components/marketplace/filter-bar';
 import { PatternCard } from '@/components/marketplace/pattern-card';
-import { ShoppingBag, Sparkles, Printer, Palette } from 'lucide-react';
+import { ShoppingBag, Sparkles, Printer, BookOpen } from 'lucide-react';
 import { toPersianDigits } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +15,8 @@ interface MarketplacePageProps {
     category?: string;
     method?: string;
     difficulty?: string;
+    fitType?: string;
+    size?: string;
     isFree?: string;
     maxPrice?: string;
     q?: string;
@@ -25,7 +27,8 @@ interface MarketplacePageProps {
 
 export default async function MarketplacePage({ searchParams }: MarketplacePageProps) {
   const params = await searchParams;
-  const { category, method, difficulty, isFree, maxPrice, q, printEnabled, sort } = params;
+  const { category, method, difficulty, fitType, size, isFree, maxPrice, q, printEnabled, sort } =
+    params;
 
   const isFreeBool =
     sort === 'free'
@@ -54,6 +57,8 @@ export default async function MarketplacePage({ searchParams }: MarketplacePageP
         ...(category ? { category } : {}),
         ...(method ? { draftingMethod: method as any } : {}),
         ...(mappedDifficulty ? { difficulty: mappedDifficulty as any } : {}),
+        ...(fitType ? { fitType: fitType as any } : {}),
+        ...(size ? { supportedSizes: { has: size } } : {}),
         ...(printEnabledBool ? { printEnabled: true } : {}),
         ...(isFreeBool !== undefined
           ? isFreeBool
@@ -94,9 +99,11 @@ export default async function MarketplacePage({ searchParams }: MarketplacePageP
     });
 
     if (dbPatterns && dbPatterns.length > 0) {
-      patterns = dbPatterns as unknown as MarketplacePattern[];
+      patterns = (dbPatterns as unknown as MarketplacePattern[]).map((p) => ({
+        ...p,
+        coverImage: resolvePatternImage(p.coverImage, p.slug),
+      }));
     } else {
-      // Only fall back to SEEDED_PATTERNS if the DB has zero published patterns at all
       const totalPublished = await prisma.patternProduct.count({
         where: { isPublished: true },
       });
@@ -113,6 +120,8 @@ export default async function MarketplacePage({ searchParams }: MarketplacePageP
     patterns = SEEDED_PATTERNS.filter((p) => {
       if (category && p.category !== category) return false;
       if (method && p.draftingMethod !== method) return false;
+      if (fitType && p.fitType !== fitType) return false;
+      if (size && !(p.supportedSizes || []).includes(size)) return false;
       if (difficulty) {
         if (difficulty === 'MASTER') {
           if (p.difficulty !== 'MASTER' && p.difficulty !== 'ADVANCED') return false;
@@ -163,48 +172,57 @@ export default async function MarketplacePage({ searchParams }: MarketplacePageP
   }
 
   return (
-    <div className="container mx-auto max-w-7xl px-4 py-8 space-y-8">
-      {/* Header Banner */}
+    <div className="container mx-auto max-w-7xl px-4 py-8 space-y-6">
+      {/* Buyer-Focused Header Banner */}
       <div className="rounded-3xl bg-gradient-to-l from-primary/10 via-background to-teal-500/10 border p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div className="space-y-3">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-bold">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>مارکت‌پلیس الگوی دوز (فایل دیجیتال + چاپ کاغذی)</span>
+            <ShoppingBag className="h-3.5 w-3.5" />
+            <span>فروشگاه الگوهای آماده دوز (فایل دیجیتال + چاپ کاغذی A0)</span>
           </div>
           <h1 className="text-2xl sm:text-4xl font-black text-foreground">
             بازار الگوهای آماده و استاندارد خیاطی
           </h1>
           <p className="text-sm text-muted-foreground max-w-2xl leading-relaxed">
-            الگوی مورد نظرتان را با سایزبندی کامل انتخاب کنید؛ فایل دیجیتال ۱:۱ (A4، A0، DXF) را آنی دانلود کنید یا نسخه پرینت‌شده کاغذی A0 را درب منزل تحویل بگیرید.
+            الگوی مورد نظرتان را بر اساس مدل، متد، تن‌خور یا سایز انتخاب کنید؛ فایل دیجیتال ۱:۱ (A4، A0، DXF) را آنی دانلود کنید یا نسخه پرینت‌شده کاغذی A0 را درب منزل تحویل بگیرید.
           </p>
           <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground pt-1">
             <span className="inline-flex items-center gap-1.5 font-semibold text-teal-700 dark:text-teal-300">
               <Printer className="h-4 w-4" />
-              ارسال نسخه پرینت‌شده پلاتر A0 به سراسر ایران
+              ارسال یکجای پلاتر A0 برای کل سبد خرید
             </span>
             <span>•</span>
             <span>تضمین دقت متدهای مولر، متریک و گرلاوین</span>
           </div>
         </div>
 
-        <div className="shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <Link
-            href="/creator/new"
-            className="inline-flex items-center gap-2 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white px-5 py-3 text-xs sm:text-sm font-extrabold shadow-md transition-colors"
+            href="/ai-analyzer"
+            className="inline-flex items-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100/80 text-amber-900 dark:text-amber-200 px-4 py-3 text-xs font-extrabold transition-colors"
           >
-            <Palette className="h-4 w-4" />
-            <span>طراح هستید؟ الگوی خود را بفروشید</span>
+            <Sparkles className="h-4 w-4 text-amber-600" />
+            <span>پیدا کردن الگو از روی عکس</span>
+          </Link>
+          <Link
+            href="/library"
+            className="inline-flex items-center gap-2 rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground px-4 py-3 text-xs font-extrabold shadow-sm transition-colors"
+          >
+            <BookOpen className="h-4 w-4" />
+            <span>کتابخانه و سفارش‌های من</span>
           </Link>
         </div>
       </div>
 
       {/* Filter Bar Component */}
-      <Suspense fallback={<div className="w-full bg-card border rounded-2xl p-5 h-44 animate-pulse" />}>
+      <Suspense fallback={<div className="w-full bg-card border rounded-2xl p-5 h-36 animate-pulse" />}>
         <MarketplaceFilterBar
           filters={{
             category,
             method,
             difficulty,
+            fitType,
+            size,
             isFree: isFreeBool,
             printEnabled: printEnabledBool,
             sort,

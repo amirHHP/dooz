@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import {
@@ -25,6 +25,8 @@ import {
   MapPin,
   Clock,
   CheckCircle2,
+  RefreshCw,
+  Ruler,
 } from 'lucide-react';
 
 interface LibraryPurchase {
@@ -45,6 +47,7 @@ interface LibraryPurchase {
     draftingMethod: string;
     printEnabled?: boolean;
     printAddonPrice?: number;
+    supportedSizes?: string[];
     fileFormats?: string[];
     creator?: { id: string; name?: string | null };
   };
@@ -125,39 +128,70 @@ export default function LibraryPage() {
   const [loading, setLoading] = useState(true);
   const [unauthorized, setUnauthorized] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [partialWarning, setPartialWarning] = useState(false);
+  const [reloadCount, setReloadCount] = useState(0);
+  const [downloadSizes, setDownloadSizes] = useState<Record<string, string>>({});
+
+  const retryLoad = useCallback(() => {
+    setReloadCount((prev) => prev + 1);
+  }, []);
 
   useEffect(() => {
     if (authStatus === 'unauthenticated') {
       setLoading(false);
       setUnauthorized(true);
+      setError(null);
       return;
     }
     if (authStatus === 'loading') return;
 
     let active = true;
+    const controller = new AbortController();
+    setUnauthorized(false);
     setLoading(true);
     setError(null);
+    setPartialWarning(false);
 
-    fetch('/api/library')
-      .then(async (res) => {
+    const fetchWithColdStartRetry = async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const res = await fetch('/api/library', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
         if (res.status === 401) {
-          if (active) setUnauthorized(true);
-          return null;
+          return { unauthorized: true as const };
         }
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.error || 'خطا در دریافت اطلاعات کتابخانه');
+        if (res.ok) {
+          return { unauthorized: false as const, data };
         }
-        return data;
-      })
-      .then((data) => {
-        if (!active || !data) return;
+        if (res.status >= 500 && attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 650));
+          if (!active) return null;
+          continue;
+        }
+        throw new Error(data.error || 'خطا در دریافت اطلاعات کتابخانه');
+      }
+      throw new Error('خطا در دریافت اطلاعات کتابخانه');
+    };
+
+    fetchWithColdStartRetry()
+      .then((result) => {
+        if (!active || !result) return;
+        if (result.unauthorized) {
+          setUnauthorized(true);
+          return;
+        }
+        const { data } = result;
         setPurchases(Array.isArray(data.purchases) ? data.purchases : []);
         setPrintOrders(Array.isArray(data.printOrders) ? data.printOrders : []);
         setCustomRequests(Array.isArray(data.customRequests) ? data.customRequests : []);
+        setPartialWarning(Boolean(data.partial));
       })
       .catch((err: any) => {
-        if (active) setError(err?.message || 'خطا در بارگذاری کتابخانه.');
+        if (active && err?.name !== 'AbortError') {
+          setError(err?.message || 'خطا در بارگذاری کتابخانه.');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -165,8 +199,9 @@ export default function LibraryPage() {
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [authStatus]);
+  }, [authStatus, reloadCount]);
 
   if (unauthorized) {
     return (
@@ -276,9 +311,38 @@ export default function LibraryPage() {
       </div>
 
       {error && (
-        <div className="rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 p-4 flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300 font-bold">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
+        <div className="rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300 font-bold">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={retryLoad}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 px-3.5 py-1.5 text-xs font-extrabold text-white transition-colors"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>تلاش مجدد</span>
+          </button>
+        </div>
+      )}
+
+      {!error && partialWarning && (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-200 font-bold">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>برخی از بخش‌های کتابخانه موقتاً در دسترس نبودند و با اطلاعات موجود نمایش داده شدند.</span>
+          </div>
+          <button
+            type="button"
+            onClick={retryLoad}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-background px-3 py-1 text-xs font-bold hover:bg-muted transition-colors"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>بروزرسانی</span>
+          </button>
         </div>
       )}
 
@@ -313,10 +377,17 @@ export default function LibraryPage() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   {purchases.map((item) => {
                     const p = item.pattern;
+                    if (!p) return null;
                     const formats =
                       Array.isArray(p.fileFormats) && p.fileFormats.length > 0
                         ? p.fileFormats
                         : ['A4_PDF', 'A0_PDF', 'SVG', 'DXF'];
+                    const sizes =
+                      Array.isArray(p.supportedSizes) && p.supportedSizes.length > 0
+                        ? p.supportedSizes
+                        : ['36', '38', '40', '42', '44', '46'];
+                    const activeSize =
+                      downloadSizes[p.id] || (sizes.includes('38') ? '38' : sizes[0]);
                     const studioUrl = `/studio?block=${encodeURIComponent(
                       p.baseBlock || 'BODICE'
                     )}&method=${encodeURIComponent(p.draftingMethod)}&preset=${encodeURIComponent(
@@ -368,15 +439,41 @@ export default function LibraryPage() {
                           </div>
                         </div>
 
-                        {/* Download Buttons */}
+                        {/* Download Size Selector + Format Buttons */}
                         <div className="space-y-2.5 pt-2 border-t">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-bold text-muted-foreground inline-flex items-center gap-1">
+                              <Ruler className="h-3.5 w-3.5 text-primary" />
+                              سایز دانلود فایل:
+                            </span>
+                            <select
+                              value={activeSize}
+                              onChange={(e) =>
+                                setDownloadSizes((prev) => ({
+                                  ...prev,
+                                  [p.id]: e.target.value,
+                                }))
+                              }
+                              aria-label={`انتخاب سایز دانلود ${p.title}`}
+                              className="rounded-lg border bg-background px-2.5 py-1 text-xs font-mono font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                            >
+                              {sizes.map((sz) => (
+                                <option key={sz} value={sz}>
+                                  سایز {toPersianDigits(sz)}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
                           <div className="flex flex-wrap gap-1.5">
                             {formats.map((fmt) => (
                               <a
                                 key={fmt}
                                 href={`/api/patterns/${encodeURIComponent(
                                   p.id
-                                )}/download?format=${encodeURIComponent(fmt)}`}
+                                )}/download?format=${encodeURIComponent(
+                                  fmt
+                                )}&size=${encodeURIComponent(activeSize)}`}
                                 download
                                 className="inline-flex items-center gap-1.5 rounded-lg border border-primary/25 bg-primary/5 hover:bg-primary hover:text-primary-foreground px-3 py-1.5 text-[11px] font-bold text-primary transition-colors"
                               >
@@ -501,7 +598,7 @@ export default function LibraryPage() {
                               : 'دفترچه کاشی‌بندی A4'}
                           </p>
                           <div className="flex flex-wrap gap-1 pt-0.5">
-                            {order.selectedSizes.map((sz) => (
+                            {(Array.isArray(order.selectedSizes) ? order.selectedSizes : []).map((sz) => (
                               <span
                                 key={sz}
                                 className="px-2 py-0.5 rounded-md bg-muted font-mono font-bold text-[11px]"

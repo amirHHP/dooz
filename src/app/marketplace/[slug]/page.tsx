@@ -18,8 +18,8 @@ import { TransformationAccordion } from '@/components/marketplace/transformation
 import { ReviewsSection } from '@/components/marketplace/reviews-section';
 import { PatternBuyBox } from '@/components/marketplace/pattern-buy-box';
 import { PatternSheetPreview } from '@/components/marketplace/pattern-sheet-preview';
-import { ArrowRight, ShieldCheck, User } from 'lucide-react';
-import { PatternImage } from '@/components/ui/pattern-image';
+import { PatternGallery } from '@/components/marketplace/pattern-gallery';
+import { ShieldCheck, User, ArrowRight } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
@@ -202,32 +202,12 @@ export default async function PatternDetailPage({ params }: PatternDetailPagePro
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Gallery / Cover Image */}
         <div className="lg:col-span-5 space-y-3">
-          <div className="aspect-[4/3] rounded-3xl bg-muted/60 overflow-hidden border shadow-sm">
-            <PatternImage
-              src={currentPattern.coverImage}
-              slug={currentPattern.slug}
-              alt={currentPattern.title}
-              className="w-full h-full object-cover"
-            />
-          </div>
-
-          {currentPattern.galleryImages && currentPattern.galleryImages.length > 1 && (
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {currentPattern.galleryImages.map((img, i) => (
-                <div
-                  key={i}
-                  className="h-20 w-24 rounded-xl border overflow-hidden shrink-0 bg-muted"
-                >
-                  <PatternImage
-                    src={img}
-                    slug={currentPattern.slug}
-                    alt={`${currentPattern.title} - ${i + 1}`}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
+          <PatternGallery
+            coverImage={currentPattern.coverImage}
+            galleryImages={currentPattern.galleryImages}
+            slug={currentPattern.slug}
+            title={currentPattern.title}
+          />
 
           {/* Creator Profile Card */}
           {currentPattern.creator && (

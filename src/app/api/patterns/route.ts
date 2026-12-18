@@ -91,6 +91,7 @@ export async function GET(req: NextRequest) {
     const difficultyParam = searchParams.get("difficulty")?.trim().toUpperCase();
     const fitParam = searchParams.get("fitType")?.trim().toUpperCase();
     const blockParam = searchParams.get("baseBlock")?.trim().toUpperCase();
+    const sizeParam = searchParams.get("size")?.trim();
     const isFreeParam = searchParams.get("isFree");
     const maxPriceParam = searchParams.get("maxPrice");
     const printEnabledParam = searchParams.get("printEnabled");
@@ -133,6 +134,10 @@ export async function GET(req: NextRequest) {
 
     if (blockParam && ["SKIRT", "BODICE", "SLEEVE", "TROUSER"].includes(blockParam)) {
       where.baseBlock = blockParam as BlockType;
+    }
+
+    if (sizeParam) {
+      where.supportedSizes = { has: sizeParam };
     }
 
     if (isFreeParam === "true") {
