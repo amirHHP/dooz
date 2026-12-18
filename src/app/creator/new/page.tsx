@@ -160,9 +160,9 @@ function NewPatternWizardContent() {
       }
     } else if (stepNumber === 2) {
       if (formData.attachmentType === "BLUEPRINT_PDF") {
-        if (!formData.a4PdfUrl && !formData.a0PdfUrl) {
+        if (!formData.a4PdfUrl && !formData.a0PdfUrl && !formData.dxfFileUrl) {
           nextErrors.patternFile =
-            "لطفاً حداقل یکی از فایل‌های PDF (نسخه A4 خانگی یا A0 پلاتر) را آپلود کنید.";
+            "لطفاً حداقل یکی از فایل‌های PDF (A4 / A0) یا فایل صنعتی DXF را آپلود کنید.";
         }
       }
       if (formData.supportedSizes.length === 0) {
@@ -199,12 +199,11 @@ function NewPatternWizardContent() {
       : null;
 
     let fileFormats: string[] = [];
-    if (isParametric) {
+    if (isParametric || formData.dxfFileUrl) {
       fileFormats = ["A4_PDF", "A0_PDF", "SVG", "DXF"];
     } else {
       if (formData.a4PdfUrl) fileFormats.push("A4_PDF");
       if (formData.a0PdfUrl) fileFormats.push("A0_PDF");
-      if (formData.dxfFileUrl) fileFormats.push("DXF");
       if (fileFormats.length === 0) {
         fileFormats = ["A4_PDF", "A0_PDF"];
       }
@@ -247,6 +246,11 @@ function NewPatternWizardContent() {
             baseBlock: formData.baseBlock,
             method: formData.draftingMethod,
             easeOffsets: formData.parametricConfig.easeOffsets,
+          }
+        : formData.dxfFileUrl && formData.dxfMetadata
+        ? {
+            sourceType: "UPLOADED_DXF",
+            dxfAnalysis: formData.dxfMetadata,
           }
         : null,
       blueprintPdfUrl,

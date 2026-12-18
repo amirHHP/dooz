@@ -459,7 +459,20 @@ export function StudioCanvas({
       };
     };
 
-    if (detectedBlockType === 'BODICE') {
+    if (Array.isArray(draftResult?.pieceLabels) && draftResult.pieceLabels.length === contours.length && contours.length >= 3) {
+      const themes: Array<'indigo' | 'emerald' | 'purple'> = ['indigo', 'purple', 'emerald', 'indigo'];
+      draftResult.pieceLabels.forEach((lbl: string, idx: number) => {
+        const c = getContourCenter(idx, 0.44);
+        badges.push({
+          id: `custom-piece-${idx}`,
+          x: c?.x ?? effectiveBB.minX + ((idx + 0.5) / contours.length) * effectiveBB.width,
+          y: c?.y ?? effectiveBB.minY + effectiveBB.height * 0.42,
+          title: lbl,
+          subtitle: seamAllowanceCm > 0 ? `زاپاس ${toPersianDigits(seamAllowanceCm)}cm` : 'برش پرنسسی',
+          theme: themes[idx % themes.length],
+        });
+      });
+    } else if (detectedBlockType === 'BODICE') {
       const c0 = getContourCenter(0, 0.44);
       const c1 = getContourCenter(1, 0.44);
       badges.push({
@@ -529,7 +542,7 @@ export function StudioCanvas({
     }
 
     return badges;
-  }, [detectedBlockType, draftResult?.contours, effectiveBB, seamAllowanceCm]);
+  }, [detectedBlockType, draftResult?.contours, draftResult?.pieceLabels, effectiveBB, seamAllowanceCm]);
 
   // Deduplicated, collision-filtered points for Educational Mode
   const renderedPoints = useMemo(() => {

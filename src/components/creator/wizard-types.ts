@@ -36,6 +36,22 @@ export interface PatternWizardFormData {
   a4PdfUrl: string | null;
   a0PdfUrl: string | null;
   dxfFileUrl: string | null;
+  dxfMetadata?: {
+    layers: Array<{ name: string; semanticKind: string; entityCount: number }>;
+    detectedSizes: string[];
+    pieceCount: number;
+    boundsMm: {
+      widthMm: number;
+      heightMm: number;
+      widthCm: number;
+      heightCm: number;
+    };
+    unitLabel: string;
+  } | null;
+  pdfMetadata?: {
+    a4?: { pageCount: number; widthMm: number; heightMm: number; paperKind: string; paperLabelFa: string } | null;
+    a0?: { pageCount: number; widthMm: number; heightMm: number; paperKind: string; paperLabelFa: string } | null;
+  };
   supportedSizes: string[];
   hasSeamAllowance: boolean;
   printEnabled: boolean;
@@ -80,6 +96,8 @@ export const INITIAL_WIZARD_DATA: PatternWizardFormData = {
   a4PdfUrl: null,
   a0PdfUrl: null,
   dxfFileUrl: null,
+  dxfMetadata: null,
+  pdfMetadata: {},
   supportedSizes: ["36", "38", "40", "42", "44", "46"],
   hasSeamAllowance: true,
   printEnabled: true,

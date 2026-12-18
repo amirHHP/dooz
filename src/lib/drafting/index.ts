@@ -12,6 +12,10 @@ export * from './trouser';
 export * from './export-pdf';
 export * from './export-svg';
 export * from './export-dxf';
+export * from './import-dxf';
+export * from './import-pdf';
+export * from './modifications';
+export * from './nesting';
 
 import { ParametricInput, PatternGeometry } from '@/types/drafting';
 import { computeSeamAllowanceContours } from './geometry';
@@ -22,6 +26,7 @@ import { draftBasicTrouser } from './trouser';
 import { calculateA4Tiling, exportA4TiledPdf, exportA0PlotterPdf } from './export-pdf';
 import { generatePatternSvg } from './export-svg';
 import { generateAAMADxf } from './export-dxf';
+import { applyPatternModifications, hasActiveModifications } from './modifications';
 
 export function draftPattern(input: ParametricInput): PatternGeometry {
   const {
@@ -32,6 +37,7 @@ export function draftPattern(input: ParametricInput): PatternGeometry {
     fitPreference,
     seamAllowanceCm,
     separatePieces,
+    modifications,
   } = input;
 
   let baseResult: any;
@@ -98,13 +104,17 @@ export function draftPattern(input: ParametricInput): PatternGeometry {
     baseResult.seamAllowanceContours ??
     computeSeamAllowanceContours(baseResult.contours, seamAllowanceCm);
 
-  const resultPayload = {
+  let resultPayload = {
     ...baseResult,
     seamAllowanceCm,
     separatePieces: baseResult.separatePieces ?? Boolean(separatePieces),
     seamAllowanceContours,
     boundingBox,
   };
+
+  if (hasActiveModifications(modifications)) {
+    resultPayload = applyPatternModifications(resultPayload, modifications);
+  }
 
   return {
     ...resultPayload,

@@ -2,6 +2,9 @@
 
 import React, { useState, useMemo } from 'react';
 import { calculateFabricConsumption, FabricPatternType } from '@/types/marketplace';
+import type { BlockType, DraftingMethod, FitPreference } from '@/types/drafting';
+import { draftPattern } from '@/lib/drafting';
+import { MarkerLayoutViewer } from '@/components/marketplace/marker-layout-viewer';
 import { toPersianDigits } from '@/lib/format';
 import { AlertCircle, Ruler, CheckCircle2, Info } from 'lucide-react';
 
@@ -16,6 +19,9 @@ export interface FabricRequirementsInput {
 
 export interface FabricCalculatorProps {
   category?: string;
+  baseBlock?: string | null;
+  draftingMethod?: string | null;
+  fitType?: string | null;
   fabricRequirements?: FabricRequirementsInput | any;
   bodiceLength?: number;
   skirtLength?: number;
@@ -63,6 +69,9 @@ function getCategoryLayoutPieces(category?: string): string[] {
 
 export function FabricCalculator({
   category,
+  baseBlock,
+  draftingMethod,
+  fitType,
   fabricRequirements,
   bodiceLength,
   skirtLength,
@@ -97,6 +106,108 @@ export function FabricCalculator({
   }, [resolvedBodice, resolvedSkirt, resolvedSleeve, size, fabricWidth, fabricPattern]);
 
   const layoutPieces = getCategoryLayoutPieces(category);
+
+  // Build real 1:1 pattern pieces for the selected size to drive true 2D marker nesting
+  const nestedDraftResult = useMemo(() => {
+    const validBlocks: BlockType[] = ['BODICE', 'SKIRT', 'SLEEVE', 'TROUSER'];
+    const rawBlock = String(
+      baseBlock ||
+        (category === 'SKIRTS'
+          ? 'SKIRT'
+          : category === 'TROUSERS'
+          ? 'TROUSER'
+          : 'BODICE')
+    ).toUpperCase();
+    const blockType: BlockType = validBlocks.includes(rawBlock as BlockType)
+      ? (rawBlock as BlockType)
+      : 'BODICE';
+
+    const validMethods: DraftingMethod[] = ['MULLER', 'METRIC', 'GRLAWEIN'];
+    const rawMethod = String(draftingMethod || 'MULLER').toUpperCase();
+    const method: DraftingMethod = validMethods.includes(rawMethod as DraftingMethod)
+      ? (rawMethod as DraftingMethod)
+      : 'MULLER';
+
+    const validFits: FitPreference[] = ['TIGHT', 'CLASSIC', 'LOOSE'];
+    const rawFit = String(fitType || 'CLASSIC').toUpperCase();
+    const fitPreference: FitPreference = validFits.includes(rawFit as FitPreference)
+      ? (rawFit as FitPreference)
+      : 'CLASSIC';
+
+    const deltaCm = (size - 38) * 2;
+    const measurements = {
+      bust: Math.max(74, 88 + deltaCm),
+      waist: Math.max(56, 70 + deltaCm),
+      hip: Math.max(80, 94 + deltaCm),
+      hipDepth: 20,
+      skirtLength: resolvedSkirt > 0 ? Math.min(115, resolvedSkirt) : 65,
+      backLength: resolvedBodice > 0 ? Math.min(52, Math.max(38, resolvedBodice)) : 41,
+      frontLength: resolvedBodice > 0 ? Math.min(55, Math.max(40, resolvedBodice + 2.5)) : 43.5,
+      acrossBack: Math.max(30, 34.5 + deltaCm * 0.25),
+      acrossFront: Math.max(28, 32 + deltaCm * 0.25),
+      neck: Math.max(32, 36 + deltaCm * 0.25),
+      shoulder: Math.max(11, 12.5 + deltaCm * 0.12),
+      bustHeight: Math.max(23, 26.5 + deltaCm * 0.15),
+      bustSpan: Math.max(16, 18.5 + deltaCm * 0.12),
+      sleeveLength: resolvedSleeve > 0 ? resolvedSleeve : 58,
+      armCirc: Math.max(23, 27.5 + deltaCm * 0.35),
+      wristCirc: Math.max(14, 16 + deltaCm * 0.1),
+      trouserLength: resolvedSkirt > 70 ? resolvedSkirt : 102,
+      crotchDepth: Math.max(22, 26 + deltaCm * 0.2),
+      kneeWidth: 22,
+      hemWidth: 20,
+    };
+
+    try {
+      const mainDraft = draftPattern({
+        blockType,
+        method,
+        fitPreference,
+        measurements,
+        seamAllowanceCm: 1.5,
+        separatePieces: true,
+      });
+
+      // For dresses/tops/outerwear, also include real drafted sleeve piece inside marker layout
+      if (
+        (category === 'TOPS_BLOUSES' || category === 'DRESSES' || category === 'OUTERWEAR') &&
+        blockType === 'BODICE' &&
+        resolvedSleeve > 0
+      ) {
+        const sleeveDraft = draftPattern({
+          blockType: 'SLEEVE',
+          method,
+          fitPreference,
+          measurements,
+          seamAllowanceCm: 1.5,
+          separatePieces: true,
+        });
+        return {
+          blockType,
+          contours: [...(mainDraft.contours || []), ...(sleeveDraft.contours || [])],
+          seamAllowanceContours: [
+            ...(mainDraft.seamAllowanceContours || []),
+            ...(sleeveDraft.seamAllowanceContours || []),
+          ],
+          pieceLabels: ['بالاتنه پشت', 'بالاتنه پیش', 'آستین'],
+        };
+      }
+
+      return {
+        blockType,
+        contours: mainDraft.contours || [],
+        seamAllowanceContours: mainDraft.seamAllowanceContours || [],
+        pieceLabels:
+          blockType === 'SKIRT'
+            ? layoutPieces.slice(0, 2)
+            : blockType === 'TROUSER'
+            ? layoutPieces.slice(0, 2)
+            : undefined,
+      };
+    } catch {
+      return null;
+    }
+  }, [baseBlock, category, draftingMethod, fitType, size, resolvedBodice, resolvedSkirt, resolvedSleeve, layoutPieces]);
 
   return (
     <div className="rounded-2xl border bg-card p-6 shadow-sm space-y-6">
@@ -202,56 +313,36 @@ export function FabricCalculator({
         </div>
       </div>
 
-      {/* Category-Matched Layout Schematic SVG */}
-      <div className="space-y-2">
-        <span className="text-xs font-semibold text-muted-foreground">طرحواره شبیه‌ساز برش روی طاقه:</span>
-        <div className="relative h-28 rounded-xl border bg-background p-3 flex items-center justify-center overflow-hidden">
-          <svg className="w-full h-full" viewBox="0 0 500 100">
-            {/* Fabric Roll Outline */}
-            <rect x="10" y="10" width="480" height="80" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.5" rx="4" />
-            {calculation.layoutType === 'PARALLEL' ? (
-              <>
-                <rect x="25" y="18" width="140" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="95" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
-                  {layoutPieces[0]}
-                </text>
-
-                <rect x="178" y="18" width="140" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="248" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
-                  {layoutPieces[1]}
-                </text>
-
-                <rect x="331" y="18" width="135" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="398" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
-                  {layoutPieces[2]}
-                </text>
-              </>
-            ) : (
-              <>
-                <rect x="20" y="20" width="108" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="74" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
-                  {layoutPieces[0]}
-                </text>
-
-                <rect x="136" y="20" width="108" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="190" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
-                  {layoutPieces[1]}
-                </text>
-
-                <rect x="252" y="20" width="108" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="306" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
-                  {layoutPieces[2]}
-                </text>
-
-                <rect x="368" y="20" width="105" height="60" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
-                <text x="420" y="55" fontSize="9" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
-                  سجاف و زاپاس
-                </text>
-              </>
-            )}
-          </svg>
+      {/* Real 2D Marker Nesting Layout Viewer */}
+      {nestedDraftResult ? (
+        <MarkerLayoutViewer
+          draftResult={nestedDraftResult}
+          boltWidthCm={fabricWidth}
+          fabricPattern={fabricPattern}
+          onBoltWidthChange={setFabricWidth}
+        />
+      ) : (
+        <div className="space-y-2">
+          <span className="text-xs font-semibold text-muted-foreground">طرحواره شبیه‌ساز برش روی طاقه:</span>
+          <div className="relative h-28 rounded-xl border bg-background p-3 flex items-center justify-center overflow-hidden">
+            <svg className="w-full h-full" viewBox="0 0 500 100">
+              <rect x="10" y="10" width="480" height="80" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.5" rx="4" />
+              <rect x="25" y="18" width="140" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+              <text x="95" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                {layoutPieces[0]}
+              </text>
+              <rect x="178" y="18" width="140" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+              <text x="248" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                {layoutPieces[1]}
+              </text>
+              <rect x="331" y="18" width="135" height="64" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.5" rx="2" />
+              <text x="398" y="55" fontSize="10" fontFamily="Vazirmatn" textAnchor="middle" fill="#0F172A">
+                {layoutPieces[2]}
+              </text>
+            </svg>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Extra DB Requirements (lining, interfacing, notes) */}
       {(fabricRequirements?.liningLengthMeters ||

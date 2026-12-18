@@ -282,6 +282,9 @@ export default async function PatternDetailPage({ params }: PatternDetailPagePro
       {/* Category-Aware Smart Fabric Consumption Calculator */}
       <FabricCalculator
         category={currentPattern.category}
+        baseBlock={currentPattern.baseBlock}
+        draftingMethod={currentPattern.draftingMethod}
+        fitType={currentPattern.fitType}
         fabricRequirements={currentPattern.fabricRequirements}
       />
 

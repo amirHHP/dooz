@@ -6,6 +6,18 @@ export type DraftingMethod = 'MULLER' | 'METRIC' | 'GRLAWEIN';
 export type BlockType = 'SKIRT' | 'BODICE' | 'SLEEVE' | 'TROUSER';
 export type FitPreference = 'TIGHT' | 'CLASSIC' | 'LOOSE';
 export type ShoulderSlope = 'NORMAL' | 'SLOPING' | 'SQUARE';
+export type NecklineStyle = 'STANDARD' | 'V_NECK' | 'SCOOP' | 'BOAT' | 'SQUARE';
+export type DartTransferTarget = 'SHOULDER' | 'SIDE_SEAM' | 'ARMHOLE' | 'WAIST_ONLY';
+
+export interface PatternModifications {
+  necklineStyle?: NecklineStyle;
+  necklineDepthCm?: number;
+  necklineWidthCm?: number;
+  dartTransfer?: DartTransferTarget;
+  princessSeam?: boolean;
+  hemFlareCm?: number;
+  lengthDeltaCm?: number;
+}
 
 export interface PostureAdjustments {
   prominentAbdomen?: boolean;
@@ -122,6 +134,7 @@ export interface ParametricInput {
   fitPreference?: FitPreference;
   seamAllowanceCm?: number;
   separatePieces?: boolean;
+  modifications?: PatternModifications;
 }
 
 export interface PatternGeometry {
@@ -139,6 +152,7 @@ export interface PatternGeometry {
   grainlines?: Array<{ from: { x: number; y: number }; to: { x: number; y: number } }>;
   notches?: Array<{ x: number; y: number; label?: string; angle?: number }>;
   darts?: Array<Array<{ x: number; y: number }>>;
+  pieceLabels?: string[];
   exportA4Pdf: () => Promise<Uint8Array>;
   exportA0Pdf: () => Promise<Uint8Array>;
   exportSvg: () => string;

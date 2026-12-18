@@ -8,6 +8,7 @@ import {
   DraftingMethod,
   FitPreference,
   PatternGeometry,
+  PatternModifications,
   PostureAdjustments,
 } from '@/types/drafting';
 import { SEEDED_PATTERNS } from '@/types/marketplace';
@@ -100,6 +101,7 @@ function StudioContent() {
     normalizeFitPreference(queryFit, 'CLASSIC')
   );
   const [posture, setPosture] = useState<PostureAdjustments>({});
+  const [modifications, setModifications] = useState<PatternModifications>({});
   const [measurements, setMeasurements] = useState<Record<string, number>>(
     DEFAULT_STUDIO_MEASUREMENTS
   );
@@ -259,6 +261,9 @@ function StudioContent() {
         if (adj.fitPreference) {
           setFitPreference(normalizeFitPreference(adj.fitPreference));
         }
+        if (adj.modifications && typeof adj.modifications === 'object') {
+          setModifications(adj.modifications as PatternModifications);
+        }
 
         const st = (d.studioState || {}) as Record<string, any>;
         if (st.seamAllowanceCm !== undefined) {
@@ -415,6 +420,7 @@ function StudioContent() {
 
   const handleBlockChange = (newBlock: BlockType) => {
     setBlockType(newBlock);
+    setModifications({});
     setCurrentIndex(0);
     setIsPlaying(false);
   };
@@ -496,6 +502,7 @@ function StudioContent() {
         postureAdjustments: posture,
         seamAllowanceCm,
         separatePieces: effectiveSeparate,
+        modifications,
       });
       return { draftResult: res, draftWarning: null };
     } catch (e: any) {
@@ -513,7 +520,7 @@ function StudioContent() {
       });
       return { draftResult: fallback, draftWarning: msg };
     }
-  }, [blockType, method, fitPreference, effectiveMeasurements, posture, studioMode, separatePieces, seamAllowanceCm]);
+  }, [blockType, method, fitPreference, effectiveMeasurements, posture, studioMode, separatePieces, seamAllowanceCm, modifications]);
 
   const steps = draftResult?.steps || [];
   const safeStepIndex = steps.length > 0 ? Math.min(currentIndex, steps.length - 1) : 0;
@@ -536,6 +543,7 @@ function StudioContent() {
       adjustments: {
         ...posture,
         fitPreference,
+        modifications,
       },
       studioState: {
         seamAllowanceCm,
@@ -1046,6 +1054,8 @@ function StudioContent() {
           setSeparatePieces={setSeparatePieces}
           posture={posture}
           setPosture={setPosture}
+          modifications={modifications}
+          setModifications={setModifications}
           measurements={measurements}
           onMeasurementChange={handleMeasurementChange}
           selectedSizePreset={selectedSizePreset}

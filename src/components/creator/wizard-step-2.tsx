@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   FileText,
   Sliders,
@@ -11,6 +11,8 @@ import {
   Sparkles,
   Ruler,
   Scissors,
+  Loader2,
+  FileCheck2,
 } from "lucide-react";
 import { PatternWizardFormData } from "@/components/creator/wizard-types";
 import {
@@ -19,6 +21,9 @@ import {
   SUPPORTED_SIZE_OPTIONS,
 } from "@/components/creator/creator-constants";
 import { FileUploadDropzone } from "@/components/creator/file-upload-dropzone";
+import { DxfPreviewPanel } from "@/components/creator/dxf-preview-panel";
+import type { DxfInspectionResult } from "@/lib/drafting/import-dxf";
+import type { PdfInspectionResult } from "@/lib/drafting/import-pdf";
 import { formatToman, toLatinDigits, toPersianDigits } from "@/lib/format";
 
 interface WizardStep2Props {
@@ -29,7 +34,137 @@ interface WizardStep2Props {
 
 export function WizardStep2({ data, onChange, errors }: WizardStep2Props) {
   const [customFabricInput, setCustomFabricInput] = useState("");
+  const [dxfResult, setDxfResult] = useState<DxfInspectionResult | null>(null);
+  const [dxfLoading, setDxfLoading] = useState(false);
+  const [dxfError, setDxfError] = useState<string | null>(null);
+  const [a4PdfInfo, setA4PdfInfo] = useState<PdfInspectionResult | null>(null);
+  const [a0PdfInfo, setA0PdfInfo] = useState<PdfInspectionResult | null>(null);
+  const [pdfInspecting, setPdfInspecting] = useState<{ a4: boolean; a0: boolean }>({
+    a4: false,
+    a0: false,
+  });
   const isParametric = data.attachmentType === "PARAMETRIC_PRESET";
+
+  useEffect(() => {
+    const url = data.dxfFileUrl;
+    if (!url) {
+      setDxfResult(null);
+      setDxfError(null);
+      setDxfLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setDxfLoading(true);
+    setDxfError(null);
+
+    fetch("/api/patterns/inspect-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    })
+      .then((res) => res.json().then((json) => ({ ok: res.ok, json })))
+      .then(({ ok, json }) => {
+        if (cancelled) return;
+        if (!ok || !json?.success || !json?.dxf) {
+          setDxfResult(null);
+          setDxfError(json?.error || "تحلیل فایل DXF ناموفق بود.");
+          return;
+        }
+        const parsed: DxfInspectionResult = json.dxf;
+        setDxfResult(parsed);
+        if (parsed.valid) {
+          onChange({
+            dxfMetadata: {
+              layers: parsed.layers,
+              detectedSizes: parsed.detectedSizes,
+              pieceCount: parsed.pieceCount,
+              boundsMm: parsed.boundsMm,
+              unitLabel: parsed.unitLabel,
+            },
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDxfResult(null);
+          setDxfError("خطا در ارتباط با سرور برای بررسی فایل DXF.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDxfLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.dxfFileUrl]);
+
+  useEffect(() => {
+    const url = data.a4PdfUrl;
+    if (!url) {
+      setA4PdfInfo(null);
+      return;
+    }
+    let cancelled = false;
+    setPdfInspecting((prev) => ({ ...prev, a4: true }));
+    fetch("/api/patterns/inspect-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    })
+      .then((res) => res.json())
+      .then((json) => {
+        if (!cancelled && json?.success && json?.pdf) {
+          setA4PdfInfo(json.pdf);
+        }
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (!cancelled) setPdfInspecting((prev) => ({ ...prev, a4: false }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.a4PdfUrl]);
+
+  useEffect(() => {
+    const url = data.a0PdfUrl;
+    if (!url) {
+      setA0PdfInfo(null);
+      return;
+    }
+    let cancelled = false;
+    setPdfInspecting((prev) => ({ ...prev, a0: true }));
+    fetch("/api/patterns/inspect-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    })
+      .then((res) => res.json())
+      .then((json) => {
+        if (!cancelled && json?.success && json?.pdf) {
+          setA0PdfInfo(json.pdf);
+        }
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (!cancelled) setPdfInspecting((prev) => ({ ...prev, a0: false }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.a0PdfUrl]);
+
+  const handleApplyDetectedSizes = (detected: string[]) => {
+    if (detected.length === 0) return;
+    onChange({ supportedSizes: Array.from(new Set(detected)) });
+  };
+
+  const extraSizes = data.supportedSizes.filter(
+    (s) => !SUPPORTED_SIZE_OPTIONS.includes(s as (typeof SUPPORTED_SIZE_OPTIONS)[number])
+  );
 
   const handleEaseChange = (key: "bust" | "waist" | "hip", rawVal: string) => {
     const parsed = parseFloat(toLatinDigits(rawVal));
@@ -167,7 +302,7 @@ export function WizardStep2({ data, onChange, errors }: WizardStep2Props) {
                 بارگذاری فایل‌های الگو
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                حداقل یکی از فایل‌های PDF خانگی (A4) یا پلاتر (A0) را آپلود کنید.
+                حداقل یکی از فایل‌های PDF خانگی (A4)، پلاتر (A0) یا فایل چندسایزی صنعتی (DXF جمینی/گربر) را آپلود کنید.
               </p>
             </div>
           </div>
@@ -184,6 +319,25 @@ export function WizardStep2({ data, onChange, errors }: WizardStep2Props) {
             onUploaded={({ url }) => onChange({ a4PdfUrl: url })}
             onClear={() => onChange({ a4PdfUrl: null })}
           />
+          {pdfInspecting.a4 && (
+            <div className="flex items-center gap-1.5 text-[11px] text-teal-700 dark:text-teal-300 px-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>در حال بررسی تعداد صفحات و ابعاد PDF...</span>
+            </div>
+          )}
+          {!pdfInspecting.a4 && a4PdfInfo?.valid && (
+            <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900/60 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+              <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span>{a4PdfInfo.paperLabelFa}</span>
+              <span className="text-slate-400">•</span>
+              <span>{toPersianDigits(a4PdfInfo.pageCount)} صفحه</span>
+              <span className="text-slate-400">•</span>
+              <span>
+                {toPersianDigits((a4PdfInfo.widthMm / 10).toFixed(1))} ×{" "}
+                {toPersianDigits((a4PdfInfo.heightMm / 10).toFixed(1))} سم
+              </span>
+            </div>
+          )}
 
           <FileUploadDropzone
             kind="pattern"
@@ -197,6 +351,25 @@ export function WizardStep2({ data, onChange, errors }: WizardStep2Props) {
             onUploaded={({ url }) => onChange({ a0PdfUrl: url })}
             onClear={() => onChange({ a0PdfUrl: null })}
           />
+          {pdfInspecting.a0 && (
+            <div className="flex items-center gap-1.5 text-[11px] text-teal-700 dark:text-teal-300 px-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>در حال بررسی ابعاد رول پلاتر...</span>
+            </div>
+          )}
+          {!pdfInspecting.a0 && a0PdfInfo?.valid && (
+            <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900/60 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+              <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span>{a0PdfInfo.paperLabelFa}</span>
+              <span className="text-slate-400">•</span>
+              <span>{toPersianDigits(a0PdfInfo.pageCount)} صفحه</span>
+              <span className="text-slate-400">•</span>
+              <span>
+                {toPersianDigits((a0PdfInfo.widthMm / 10).toFixed(1))} ×{" "}
+                {toPersianDigits((a0PdfInfo.heightMm / 10).toFixed(1))} سم
+              </span>
+            </div>
+          )}
 
           <FileUploadDropzone
             kind="pattern"
@@ -205,13 +378,22 @@ export function WizardStep2({ data, onChange, errors }: WizardStep2Props) {
             allowedExtensions={[".dxf"]}
             maxSizeMb={50}
             compact
-            title="فایل صنعتی برش و کاد (DXF)"
-            optionalLabel="اختیاری"
-            subtitle="مناسب تولیدی‌ها و نرم‌افزارهای تخصصی مثل Gemini و Optitex"
+            title="فایل صنعتی برش و کاد (DXF چندسایزی)"
+            optionalLabel="پیشنهادی برای Gemini / Gerber"
+            subtitle="با آپلود DXF، دوز لایه‌ها و سایزها را می‌خواند و برای هر خریدار فایل A4، A0 پلاتر و SVG سایز انتخابی را جداگانه تولید می‌کند."
             currentUrl={data.dxfFileUrl}
             onUploaded={({ url }) => onChange({ dxfFileUrl: url })}
-            onClear={() => onChange({ dxfFileUrl: null })}
+            onClear={() => onChange({ dxfFileUrl: null, dxfMetadata: null })}
           />
+
+          {(data.dxfFileUrl || dxfLoading || dxfError) && (
+            <DxfPreviewPanel
+              dxf={dxfResult}
+              isLoading={dxfLoading}
+              error={dxfError}
+              onApplyDetectedSizes={handleApplyDetectedSizes}
+            />
+          )}
 
           {errors?.patternFile && (
             <p className="text-xs text-rose-600 dark:text-rose-400 font-bold">
@@ -360,6 +542,17 @@ export function WizardStep2({ data, onChange, errors }: WizardStep2Props) {
                 </button>
               );
             })}
+            {extraSizes.map((size) => (
+              <button
+                key={size}
+                type="button"
+                onClick={() => handleToggleSize(size)}
+                title="سایز شناسایی‌شده از DXF — برای حذف کلیک کنید"
+                className="min-w-[48px] px-3 py-2 rounded-xl text-xs font-extrabold border border-indigo-600 bg-indigo-600 text-white shadow-sm transition-all"
+              >
+                {toPersianDigits(size)}
+              </button>
+            ))}
           </div>
           {errors?.supportedSizes && (
             <p className="text-xs text-rose-600 font-bold">{errors.supportedSizes}</p>

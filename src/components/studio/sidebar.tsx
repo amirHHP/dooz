@@ -3,13 +3,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   BlockType,
+  DartTransferTarget,
   DraftingMethod,
   FitPreference,
+  NecklineStyle,
   PatternGeometry,
+  PatternModifications,
   PostureAdjustments,
   ShoulderSlope,
 } from '@/types/drafting';
-import { calculateA4Tiling, computePatternBounds } from '@/lib/drafting';
+import { calculateA4Tiling, computePatternBounds, hasActiveModifications } from '@/lib/drafting';
+import { MarkerLayoutViewer } from '@/components/marketplace/marker-layout-viewer';
 import { toPersianDigits, toLatinDigits } from '@/lib/format';
 import {
   FIT_OPTIONS,
@@ -34,6 +38,8 @@ import {
   Grid3X3,
   Loader2,
   SplitSquareHorizontal,
+  Wand2,
+  RotateCcw,
 } from 'lucide-react';
 
 export interface StudioSidebarProps {
@@ -49,6 +55,8 @@ export interface StudioSidebarProps {
   setSeparatePieces: (val: boolean) => void;
   posture: PostureAdjustments;
   setPosture: React.Dispatch<React.SetStateAction<PostureAdjustments>>;
+  modifications: PatternModifications;
+  setModifications: React.Dispatch<React.SetStateAction<PatternModifications>>;
   measurements: Record<string, number>;
   onMeasurementChange: (key: string, val: number) => void;
   selectedSizePreset: string | null;
@@ -173,6 +181,8 @@ export function StudioSidebar({
   setSeparatePieces,
   posture,
   setPosture,
+  modifications,
+  setModifications,
   measurements,
   onMeasurementChange,
   selectedSizePreset,
@@ -183,9 +193,11 @@ export function StudioSidebar({
   onExport,
   isExporting = false,
 }: StudioSidebarProps) {
-  const [activeTab, setActiveTab] = useState<'CUT_SETTINGS' | 'MEASUREMENTS' | 'POSTURE' | 'EXPORT'>(
-    'CUT_SETTINGS'
-  );
+  const [activeTab, setActiveTab] = useState<
+    'CUT_SETTINGS' | 'MEASUREMENTS' | 'POSTURE' | 'MODELING' | 'EXPORT'
+  >('CUT_SETTINGS');
+  const [markerBoltWidth, setMarkerBoltWidth] = useState<110 | 150>(150);
+  const hasMods = hasActiveModifications(modifications);
 
   // Relevant measurements depending on block type
   const relevantFields: MeasurementFieldConfig[] = useMemo(() => {
@@ -247,12 +259,12 @@ export function StudioSidebar({
 
   return (
     <aside className="w-full lg:w-[400px] shrink-0 rounded-2xl border bg-card p-4 sm:p-5 shadow-sm space-y-4">
-      {/* 4 Clean Tabs */}
-      <div className="grid grid-cols-4 gap-1 bg-muted/60 p-1 rounded-xl text-[11px] font-bold text-center">
+      {/* 5 Focused Tabs */}
+      <div className="grid grid-cols-5 gap-1 bg-muted/60 p-1 rounded-xl text-[10px] font-bold text-center">
         <button
           type="button"
           onClick={() => setActiveTab('CUT_SETTINGS')}
-          className={`py-2 px-1 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
+          className={`py-2 px-0.5 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
             activeTab === 'CUT_SETTINGS'
               ? 'bg-background shadow-sm text-primary'
               : 'text-muted-foreground hover:text-foreground'
@@ -264,7 +276,7 @@ export function StudioSidebar({
         <button
           type="button"
           onClick={() => setActiveTab('MEASUREMENTS')}
-          className={`py-2 px-1 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
+          className={`py-2 px-0.5 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
             activeTab === 'MEASUREMENTS'
               ? 'bg-background shadow-sm text-primary'
               : 'text-muted-foreground hover:text-foreground'
@@ -275,8 +287,23 @@ export function StudioSidebar({
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab('MODELING')}
+          className={`py-2 px-0.5 rounded-lg transition-all flex flex-col items-center justify-center gap-1 relative ${
+            activeTab === 'MODELING'
+              ? 'bg-background shadow-sm text-primary'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Wand2 className="h-3.5 w-3.5" />
+          <span className="leading-tight">مدلسازی</span>
+          {hasMods && (
+            <span className="absolute top-1 left-1 w-1.5 h-1.5 rounded-full bg-teal-500" />
+          )}
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveTab('POSTURE')}
-          className={`py-2 px-1 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
+          className={`py-2 px-0.5 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
             activeTab === 'POSTURE'
               ? 'bg-background shadow-sm text-primary'
               : 'text-muted-foreground hover:text-foreground'
@@ -288,7 +315,7 @@ export function StudioSidebar({
         <button
           type="button"
           onClick={() => setActiveTab('EXPORT')}
-          className={`py-2 px-1 rounded-lg transition-all flex flex-col items-center justify-center gap-1 relative ${
+          className={`py-2 px-0.5 rounded-lg transition-all flex flex-col items-center justify-center gap-1 relative ${
             activeTab === 'EXPORT'
               ? 'bg-background shadow-sm text-primary'
               : 'text-muted-foreground hover:text-foreground'
@@ -532,6 +559,247 @@ export function StudioSidebar({
         </div>
       )}
 
+      {/* Tab: مدلسازی روی بلوک پایه */}
+      {activeTab === 'MODELING' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between border-b pb-2">
+            <div>
+              <span className="text-xs font-bold text-foreground block">ابزارهای مدلسازی پایه</span>
+              <span className="text-[10px] text-muted-foreground">
+                اعمال زنده روی کادر، زاپاس و چیدمان طاقه
+              </span>
+            </div>
+            {hasMods && (
+              <button
+                type="button"
+                onClick={() => setModifications({})}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-[10px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-100"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>بازگشت به پایه</span>
+              </button>
+            )}
+          </div>
+
+          {blockType === 'BODICE' && (
+            <>
+              {/* Princess Seam Toggle */}
+              <div className="rounded-xl border border-teal-200 dark:border-teal-900/60 bg-teal-50/50 dark:bg-teal-950/20 p-3 flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-xs font-black text-foreground block">
+                    برش پرنسسی (۴ تکه مستقل)
+                  </span>
+                  <span className="text-[10px] text-muted-foreground block mt-0.5">
+                    جداسازی وسط پشت، پهلو پشت، پهلو پیش و وسط پیش با چرت موازنه
+                  </span>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(modifications.princessSeam)}
+                    onChange={(e) =>
+                      setModifications((prev) => ({
+                        ...prev,
+                        princessSeam: e.target.checked,
+                      }))
+                    }
+                    className="sr-only peer"
+                  />
+                  <div className="w-10 h-5 bg-slate-300 dark:bg-slate-700 rounded-full peer peer-checked:bg-teal-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5" />
+                </label>
+              </div>
+
+              {/* Neckline Style Selector */}
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-foreground block">تغییر مدل یقه</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'STANDARD', label: 'یقه پایه' },
+                      { id: 'V_NECK', label: 'یقه هفت' },
+                      { id: 'SCOOP', label: 'گرد باز' },
+                      { id: 'BOAT', label: 'قایقی' },
+                      { id: 'SQUARE', label: 'چهارگوش' },
+                    ] as Array<{ id: NecklineStyle; label: string }>
+                  ).map((opt) => {
+                    const active = (modifications.necklineStyle || 'STANDARD') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setModifications((prev) => ({
+                            ...prev,
+                            necklineStyle: opt.id,
+                          }))
+                        }
+                        className={`py-2 px-1 rounded-xl border text-[11px] font-bold transition-all ${
+                          active
+                            ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                            : 'bg-background hover:bg-muted text-foreground'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Neckline Depth & Width */}
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <div className="bg-muted/30 border rounded-xl p-2 space-y-1">
+                    <div className="flex items-center justify-between text-[10px] font-bold">
+                      <span>افزایش عمق یقه</span>
+                      <span className="font-mono text-primary">
+                        +{toPersianDigits(modifications.necklineDepthCm || 0)} cm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={14}
+                      step={0.5}
+                      value={modifications.necklineDepthCm || 0}
+                      onChange={(e) =>
+                        setModifications((prev) => ({
+                          ...prev,
+                          necklineDepthCm: parseFloat(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-primary cursor-pointer"
+                    />
+                  </div>
+                  <div className="bg-muted/30 border rounded-xl p-2 space-y-1">
+                    <div className="flex items-center justify-between text-[10px] font-bold">
+                      <span>گشادی سرشانه</span>
+                      <span className="font-mono text-primary">
+                        +{toPersianDigits(modifications.necklineWidthCm || 0)} cm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={6}
+                      step={0.5}
+                      value={modifications.necklineWidthCm || 0}
+                      onChange={(e) =>
+                        setModifications((prev) => ({
+                          ...prev,
+                          necklineWidthCm: parseFloat(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-primary cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Bust Dart Transfer */}
+              <div className="space-y-2 pt-2 border-t">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-foreground">جابه‌جایی پنس سینه</label>
+                  {modifications.princessSeam && (
+                    <span className="text-[10px] text-teal-600 font-bold">
+                      در برش پرنسسی ادغام شد
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'SHOULDER', label: 'سرشانه (پایه)' },
+                      { id: 'SIDE_SEAM', label: 'فرانسوی پهلو' },
+                      { id: 'ARMHOLE', label: 'حلقه آستین' },
+                      { id: 'WAIST_ONLY', label: 'انتقال به کمر' },
+                    ] as Array<{ id: DartTransferTarget; label: string }>
+                  ).map((opt) => {
+                    const active = (modifications.dartTransfer || 'SHOULDER') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={Boolean(modifications.princessSeam)}
+                        onClick={() =>
+                          setModifications((prev) => ({
+                            ...prev,
+                            dartTransfer: opt.id,
+                          }))
+                        }
+                        className={`py-2 px-2 rounded-xl border text-[11px] font-bold transition-all disabled:opacity-45 ${
+                          active && !modifications.princessSeam
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                            : 'bg-background hover:bg-muted text-foreground'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Hem Flare (Skirt & Bodice) */}
+          {(blockType === 'SKIRT' || blockType === 'BODICE') && (
+            <div className="bg-muted/30 border rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span>اوزمان و فون کردن لبه پایین</span>
+                <span className="font-mono text-primary">
+                  +{toPersianDigits(modifications.hemFlareCm || 0)} cm هر پهلو
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={15}
+                step={0.5}
+                value={modifications.hemFlareCm || 0}
+                onChange={(e) =>
+                  setModifications((prev) => ({
+                    ...prev,
+                    hemFlareCm: parseFloat(e.target.value),
+                  }))
+                }
+                className="w-full accent-primary cursor-pointer"
+              />
+              <p className="text-[10px] text-muted-foreground">
+                با افزایش اوزمان، دور پایین الگو ۴ برابر این مقدار گشادتر می‌شود و بالازدگی درز پهلو خودکار لحاظ می‌گردد.
+              </p>
+            </div>
+          )}
+
+          {/* Hem Length Delta (All Blocks) */}
+          <div className="bg-muted/30 border rounded-xl p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs font-bold">
+              <span>تغییر قد الگو</span>
+              <span className="font-mono text-primary" dir="ltr">
+                {(modifications.lengthDeltaCm || 0) > 0 ? '+' : ''}
+                {toPersianDigits(modifications.lengthDeltaCm || 0)} cm
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-15}
+              max={30}
+              step={1}
+              value={modifications.lengthDeltaCm || 0}
+              onChange={(e) =>
+                setModifications((prev) => ({
+                  ...prev,
+                  lengthDeltaCm: parseFloat(e.target.value),
+                }))
+              }
+              className="w-full accent-primary cursor-pointer"
+            />
+            <div className="flex justify-between text-[10px] text-muted-foreground">
+              <span>کوتاه‌تر (-۱۵ سم)</span>
+              <span>بلندتر (+۳۰ سم)</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Tab 3: عیوب اندام */}
       {activeTab === 'POSTURE' && (
         <div className="space-y-4">
@@ -734,6 +1002,16 @@ export function StudioSidebar({
               </div>
               <Download className="h-4 w-4 text-muted-foreground shrink-0" />
             </button>
+          </div>
+
+          {/* Live 2D Marker Nesting Preview */}
+          <div className="pt-2 border-t">
+            <MarkerLayoutViewer
+              draftResult={draftResult}
+              boltWidthCm={markerBoltWidth}
+              onBoltWidthChange={setMarkerBoltWidth}
+              compact
+            />
           </div>
         </div>
       )}

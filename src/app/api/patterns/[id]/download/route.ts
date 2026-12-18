@@ -4,7 +4,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getFile } from "@/lib/storage";
-import { draftPattern } from "@/lib/drafting";
+import {
+  draftPattern,
+  parseDxfPattern,
+  extractDxfSizeAsDraftResult,
+  extractSizeToken,
+  exportA4TiledPdf,
+  exportA0PlotterPdf,
+  generatePatternSvg,
+  generateAAMADxf,
+} from "@/lib/drafting";
 import { SEEDED_PATTERNS } from "@/types/marketplace";
 import type {
   BlockType,
@@ -240,9 +249,36 @@ export async function GET(
     }
 
     const meta = FORMAT_META[format];
-    const filename = `${pattern.slug}-${meta.extension}`;
+    const cleanSizeToken = sizeParam
+      ? extractSizeToken(sizeParam) || sizeParam.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "")
+      : null;
+    const filename = cleanSizeToken
+      ? `${pattern.slug}-size-${cleanSizeToken}-${meta.extension}`
+      : `${pattern.slug}-${meta.extension}`;
 
-    // 1. Serve uploaded file if present & reachable
+    // 1. Check uploaded multi-size DXF (for per-size extraction & auto A4/A0/SVG compilation)
+    let parsedDxf: ReturnType<typeof parseDxfPattern> | null = null;
+    let rawDxfBuffer: Buffer | null = null;
+    let dxfMatchesRequestedSize = false;
+
+    if (pattern.dxfFileUrl) {
+      rawDxfBuffer = await tryLoadUploadedFile(pattern.dxfFileUrl);
+      if (rawDxfBuffer && rawDxfBuffer.length > 0) {
+        try {
+          const candidate = parseDxfPattern(rawDxfBuffer.toString("utf-8"));
+          if (candidate.valid) {
+            parsedDxf = candidate;
+            if (cleanSizeToken && candidate.detectedSizes.includes(cleanSizeToken)) {
+              dxfMatchesRequestedSize = true;
+            }
+          }
+        } catch (dxfErr) {
+          console.warn("GET /api/patterns/[id]/download DXF parse warning:", dxfErr);
+        }
+      }
+    }
+
+    // 2. Serve raw uploaded file when appropriate
     let uploadedUrl: string | null | undefined = null;
     if (format === "A4_PDF") {
       uploadedUrl = pattern.a4PdfUrl || (pattern.attachmentType === "BLUEPRINT_PDF" ? pattern.blueprintPdfUrl : null);
@@ -254,14 +290,71 @@ export async function GET(
       uploadedUrl = pattern.previewSheetUrl;
     }
 
-    const uploadedBuffer = await tryLoadUploadedFile(uploadedUrl);
-    if (uploadedBuffer && uploadedBuffer.length > 0) {
-      return new NextResponse(new Uint8Array(uploadedBuffer), {
+    const shouldExtractSpecificSizeFromDxf = Boolean(
+      parsedDxf &&
+        dxfMatchesRequestedSize &&
+        parsedDxf.detectedSizes.length > 1
+    );
+
+    if (format === "DXF" && rawDxfBuffer && !shouldExtractSpecificSizeFromDxf) {
+      return new NextResponse(new Uint8Array(rawDxfBuffer), {
         status: 200,
         headers: {
           "Content-Type": meta.contentType,
           "Content-Disposition": `attachment; filename="${filename}"`,
           "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    if (uploadedUrl && format !== "DXF" && !shouldExtractSpecificSizeFromDxf) {
+      const uploadedBuffer = await tryLoadUploadedFile(uploadedUrl);
+      if (uploadedBuffer && uploadedBuffer.length > 0) {
+        return new NextResponse(new Uint8Array(uploadedBuffer), {
+          status: 200,
+          headers: {
+            "Content-Type": meta.contentType,
+            "Content-Disposition": `attachment; filename="${filename}"`,
+            "Cache-Control": "no-store",
+          },
+        });
+      }
+    }
+
+    // 3. Compile A4/A0/SVG/DXF from uploaded DXF (handles single-size extraction & auto conversion)
+    if (parsedDxf) {
+      const extracted = extractDxfSizeAsDraftResult(
+        parsedDxf,
+        dxfMatchesRequestedSize ? cleanSizeToken : sizeParam,
+        {
+          blockType: pattern.baseBlock || undefined,
+          method: pattern.draftingMethod || undefined,
+          fitPreference: pattern.fitType || undefined,
+          seamAllowanceCm: pattern.hasSeamAllowance ? 1.5 : 0,
+        }
+      );
+
+      let outputBody: Uint8Array | string;
+      if (format === "A4_PDF") {
+        outputBody = await exportA4TiledPdf(extracted);
+      } else if (format === "A0_PDF") {
+        outputBody = await exportA0PlotterPdf(extracted);
+      } else if (format === "SVG") {
+        outputBody = generatePatternSvg(extracted);
+      } else {
+        outputBody = generateAAMADxf(extracted);
+      }
+
+      const responsePayload =
+        typeof outputBody === "string" ? outputBody : new Uint8Array(outputBody);
+
+      return new NextResponse(responsePayload, {
+        status: 200,
+        headers: {
+          "Content-Type": meta.contentType,
+          "Content-Disposition": `attachment; filename="${filename}"`,
+          "Cache-Control": "no-store",
+          "X-Dooz-Source": "UPLOADED_DXF",
         },
       });
     }
