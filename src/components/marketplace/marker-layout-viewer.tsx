@@ -7,6 +7,7 @@ import {
   recomputeManualMarkerStats,
   type MarkerFabricLayout,
   type MarkerFabricPattern,
+  type MarkerPackingMode,
   type PlacedMarkerPiece,
 } from '@/lib/drafting/nesting';
 import { toPersianDigits } from '@/lib/format';
@@ -65,6 +66,7 @@ export function MarkerLayoutViewer({
   onBoltWidthChange,
 }: MarkerLayoutViewerProps) {
   const [layoutMode, setLayoutMode] = useState<MarkerFabricLayout>(defaultLayout);
+  const [packingMode, setPackingMode] = useState<MarkerPackingMode>('TRUE_SHAPE');
   const [seriesMode, setSeriesMode] = useState<MarkerSeriesMode>('SINGLE');
   const [manualOverrides, setManualOverrides] = useState<
     Record<string, { dx: number; dy: number; flip180: boolean }>
@@ -95,6 +97,7 @@ export function MarkerLayoutViewer({
           boltWidthCm,
           fabricLayout: layoutMode,
           fabricPattern,
+          packingMode,
           gapCm: 1.0,
         });
       }
@@ -105,9 +108,10 @@ export function MarkerLayoutViewer({
       boltWidthCm,
       fabricLayout: layoutMode,
       fabricPattern,
+      packingMode,
       gapCm: 1.0,
     });
-  }, [draftResult, multiSizeDrafts, hasMultiSize, seriesMode, boltWidthCm, layoutMode, fabricPattern]);
+  }, [draftResult, multiSizeDrafts, hasMultiSize, seriesMode, boltWidthCm, layoutMode, fabricPattern, packingMode]);
 
   // Apply manual drag/flip overrides non-destructively
   const effectivePieces: PlacedMarkerPiece[] = useMemo(() => {
@@ -158,8 +162,8 @@ export function MarkerLayoutViewer({
         overlappingIds: [] as string[],
       };
     }
-    return recomputeManualMarkerStats(effectivePieces, boltWidthCm, layoutMode);
-  }, [autoNesting, effectivePieces, boltWidthCm, layoutMode, hasManualEdits]);
+    return recomputeManualMarkerStats(effectivePieces, boltWidthCm, layoutMode, packingMode);
+  }, [autoNesting, effectivePieces, boltWidthCm, layoutMode, packingMode, hasManualEdits]);
 
   const overlapSet = useMemo(() => new Set(liveStats.overlappingIds), [liveStats.overlappingIds]);
 
@@ -318,6 +322,46 @@ export function MarkerLayoutViewer({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Packing Engine Mode (True-Shape vs Box) + Savings Badge */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+        <div className="inline-flex rounded-lg border bg-muted/50 p-0.5 font-bold">
+          <button
+            type="button"
+            onClick={() => {
+              setPackingMode('TRUE_SHAPE');
+              setManualOverrides({});
+            }}
+            className={`px-2 py-1 rounded-md transition-colors ${
+              packingMode === 'TRUE_SHAPE'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            تودرتوی واقعی (True-Shape)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPackingMode('BOX');
+              setManualOverrides({});
+            }}
+            className={`px-2 py-1 rounded-md transition-colors ${
+              packingMode === 'BOX'
+                ? 'bg-slate-700 text-white shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            جعبه‌ای ساده
+          </button>
+        </div>
+
+        {packingMode === 'TRUE_SHAPE' && (autoNesting.savedCmVsBox ?? 0) > 0 && (
+          <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 font-bold">
+            صرفه‌جویی {toPersianDigits(autoNesting.savedCmVsBox!)} سم نسبت به جعبه‌ای
+          </span>
+        )}
       </div>
 
       {/* Multi-size Production Series Switcher (Gemini Nest Expert mode) */}

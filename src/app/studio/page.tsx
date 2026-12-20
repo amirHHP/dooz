@@ -18,7 +18,13 @@ import {
   gradeMeasurementsForSize,
   buildStudioToWizardUrl,
   parseModificationsParam,
+  applyCustomCanvasEdits,
+  exportA4TiledPdf,
+  exportA0PlotterPdf,
+  generatePatternSvg,
+  generateAAMADxf,
   STUDIO_TRANSFER_STORAGE_KEY,
+  type CustomDrawnLine,
 } from '@/lib/drafting';
 import { StudioCanvas } from '@/components/studio/canvas';
 import { StudioTimelinePlayer } from '@/components/studio/timeline-player';
@@ -136,6 +142,8 @@ function StudioContent() {
   const [showGradingNest, setShowGradingNest] = useState<boolean>(false);
   const [gradingGirthStepCm, setGradingGirthStepCm] = useState<number>(4);
   const [projectorOpen, setProjectorOpen] = useState<boolean>(false);
+  const [customContours, setCustomContours] = useState<Record<number, string>>({});
+  const [customLines, setCustomLines] = useState<CustomDrawnLine[]>([]);
 
   // Undo / Redo History Stack
   interface HistorySnapshot {
@@ -146,6 +154,8 @@ function StudioContent() {
     posture: PostureAdjustments;
     modifications: PatternModifications;
     measurements: Record<string, number>;
+    customContours: Record<number, string>;
+    customLines: CustomDrawnLine[];
   }
   const historyRef = useRef<HistorySnapshot[]>([]);
   const futureRef = useRef<HistorySnapshot[]>([]);
@@ -162,6 +172,8 @@ function StudioContent() {
       posture,
       modifications,
       measurements,
+      customContours,
+      customLines,
     };
     const serialized = JSON.stringify(snap);
     if (isApplyingHistoryRef.current) {
@@ -184,7 +196,7 @@ function StudioContent() {
       canUndo: historyRef.current.length > 1,
       canRedo: false,
     });
-  }, [blockType, method, fitPreference, seamAllowanceCm, posture, modifications, measurements]);
+  }, [blockType, method, fitPreference, seamAllowanceCm, posture, modifications, measurements, customContours, customLines]);
 
   const handleUndo = useCallback(() => {
     if (historyRef.current.length <= 1) return;
@@ -199,6 +211,8 @@ function StudioContent() {
     setPosture(prev.posture);
     setModifications(prev.modifications);
     setMeasurements(prev.measurements);
+    setCustomContours(prev.customContours);
+    setCustomLines(prev.customLines);
   }, []);
 
   const handleRedo = useCallback(() => {
@@ -213,6 +227,8 @@ function StudioContent() {
     setPosture(next.posture);
     setModifications(next.modifications);
     setMeasurements(next.measurements);
+    setCustomContours(next.customContours);
+    setCustomLines(next.customLines);
   }, []);
 
   useEffect(() => {
@@ -408,6 +424,12 @@ function StudioContent() {
         if (typeof st.showA4Tiling === 'boolean') {
           setShowA4Tiling(st.showA4Tiling);
         }
+        if (st.customContours && typeof st.customContours === 'object') {
+          setCustomContours(st.customContours as Record<number, string>);
+        }
+        if (Array.isArray(st.customLines)) {
+          setCustomLines(st.customLines as CustomDrawnLine[]);
+        }
 
         if (d.client) {
           setActiveClient({
@@ -542,6 +564,8 @@ function StudioContent() {
   const handleBlockChange = (newBlock: BlockType) => {
     setBlockType(newBlock);
     setModifications({});
+    setCustomContours({});
+    setCustomLines([]);
     setCurrentIndex(0);
     setIsPlaying(false);
   };
@@ -643,6 +667,20 @@ function StudioContent() {
     }
   }, [blockType, method, fitPreference, effectiveMeasurements, posture, studioMode, separatePieces, seamAllowanceCm, modifications]);
 
+  const effectiveDraftResult = useMemo<PatternGeometry>(() => {
+    if (Object.keys(customContours).length === 0 && customLines.length === 0) {
+      return draftResult;
+    }
+    const merged = applyCustomCanvasEdits(draftResult, customContours, customLines);
+    return {
+      ...merged,
+      exportA4Pdf: () => exportA4TiledPdf(merged),
+      exportA0Pdf: () => exportA0PlotterPdf(merged),
+      exportSvg: () => generatePatternSvg(merged),
+      exportDxf: () => generateAAMADxf(merged),
+    };
+  }, [draftResult, customContours, customLines]);
+
   const steps = draftResult?.steps || [];
   const safeStepIndex = steps.length > 0 ? Math.min(currentIndex, steps.length - 1) : 0;
   const currentStep = steps[safeStepIndex] || steps[0];
@@ -672,6 +710,8 @@ function StudioContent() {
         mode: studioMode,
         currentIndex: safeStepIndex,
         showA4Tiling,
+        customContours,
+        customLines,
       },
     };
 
@@ -726,22 +766,22 @@ function StudioContent() {
 
       switch (format) {
         case 'A4_PDF':
-          content = await draftResult.exportA4Pdf();
+          content = await effectiveDraftResult.exportA4Pdf();
           filename += '-a4-tiled.pdf';
           mimeType = 'application/pdf';
           break;
         case 'A0_PDF':
-          content = await draftResult.exportA0Pdf();
+          content = await effectiveDraftResult.exportA0Pdf();
           filename += '-a0-plotter.pdf';
           mimeType = 'application/pdf';
           break;
         case 'SVG':
-          content = draftResult.exportSvg();
+          content = effectiveDraftResult.exportSvg();
           filename += '.svg';
           mimeType = 'image/svg+xml';
           break;
         case 'DXF':
-          content = draftResult.exportDxf();
+          content = effectiveDraftResult.exportDxf();
           filename += '.dxf';
           mimeType = 'application/dxf';
           break;
@@ -1274,7 +1314,7 @@ function StudioContent() {
         {/* Canvas + Mode Summary / Timeline Player */}
         <div className="flex-1 w-full min-w-0 space-y-4">
           <StudioCanvas
-            draftResult={draftResult}
+            draftResult={effectiveDraftResult}
             studioMode={studioMode}
             currentStepIndex={safeStepIndex}
             showAll={showAll}
@@ -1287,6 +1327,17 @@ function StudioContent() {
             gradingLayers={gradingLayers}
             gradingGirthStepCm={gradingGirthStepCm}
             onChangeGradingGirthStep={setGradingGirthStepCm}
+            onUpdateContour={(idx, nextPath) =>
+              setCustomContours((prev) => ({ ...prev, [idx]: nextPath }))
+            }
+            onResetCustomContours={() => setCustomContours({})}
+            hasCustomContours={Object.keys(customContours).length > 0}
+            customLines={customLines}
+            onAddCustomLine={(ln) => setCustomLines((prev) => [...prev, ln])}
+            onRemoveCustomLine={(id) =>
+              setCustomLines((prev) => prev.filter((l) => l.id !== id))
+            }
+            onClearCustomLines={() => setCustomLines([])}
           />
 
           <StudioTimelinePlayer
@@ -1324,7 +1375,7 @@ function StudioContent() {
           onMeasurementChange={handleMeasurementChange}
           selectedSizePreset={selectedSizePreset}
           onApplySizePreset={handleApplySizePreset}
-          draftResult={draftResult}
+          draftResult={effectiveDraftResult}
           multiSizeDrafts={multiSizeDrafts}
           showA4Tiling={showA4Tiling}
           onToggleA4Tiling={() => setShowA4Tiling((prev) => !prev)}
@@ -1340,7 +1391,7 @@ function StudioContent() {
       <ProjectorModal
         open={projectorOpen}
         onClose={() => setProjectorOpen(false)}
-        draftResult={draftResult}
+        draftResult={effectiveDraftResult}
         seamAllowanceCm={seamAllowanceCm}
       />
     </div>

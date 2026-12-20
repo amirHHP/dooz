@@ -266,6 +266,28 @@ export function ProjectorModal({
               />
             ))}
 
+            {/* Custom Drawn Cut / Internal / Fold Lines */}
+            {draftResult.constructionLines
+              ?.filter((ln) => Boolean(ln.customKind))
+              .map((ln, idx) => (
+                <line
+                  key={`proj-cl-${idx}`}
+                  x1={ln.from.x}
+                  y1={ln.from.y}
+                  x2={ln.to.x}
+                  y2={ln.to.y}
+                  stroke={
+                    ln.customKind === 'CUT'
+                      ? seamColor
+                      : ln.customKind === 'FOLD'
+                      ? guideColor
+                      : calibColor
+                  }
+                  strokeWidth={strokeMm * (ln.customKind === 'CUT' ? 0.95 : 0.7)}
+                  strokeDasharray={ln.customKind === 'CUT' ? undefined : '8 5'}
+                />
+              ))}
+
             {/* Darts */}
             {draftResult.darts?.map((dart, idx) => {
               if (dart.length < 2) return null;

@@ -75,6 +75,7 @@ export interface ConstructionLine {
   to: { x: number; y: number; label?: string };
   label?: string;
   type?: 'frame' | 'guide' | 'axis';
+  customKind?: 'INTERNAL' | 'CUT' | 'FOLD';
   stepIndex?: number;
 }
 

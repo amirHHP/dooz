@@ -20,6 +20,7 @@ export * from './studio-transfer';
 export * from './grading';
 export * from './seam-check';
 export * from './components';
+export * from './node-editor';
 
 import { ParametricInput, PatternGeometry } from '@/types/drafting';
 import { computeSeamAllowanceContours } from './geometry';

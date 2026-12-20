@@ -72,13 +72,14 @@ export function generateAAMADxf(draftResult: any): string {
     }
   }
 
-  // Layer 3: Internal Construction Lines
+  // Layer 3: Internal Construction Lines (custom CUT lines route to Layer 1)
   if (Array.isArray(draftResult?.constructionLines)) {
     for (const line of draftResult.constructionLines) {
       if (!line?.from || !line?.to) continue;
       const p1 = toCadPt(line.from);
       const p2 = toCadPt(line.to);
-      entities.push(dxfLine('3', p1.x, p1.y, p2.x, p2.y));
+      const targetLayer = line.customKind === 'CUT' ? '1' : '3';
+      entities.push(dxfLine(targetLayer, p1.x, p1.y, p2.x, p2.y));
     }
   }
 

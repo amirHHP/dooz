@@ -9,6 +9,7 @@ import { sampleSvgPath } from './geometry';
 
 export type MarkerFabricLayout = 'FOLDED' | 'OPEN';
 export type MarkerFabricPattern = 'SOLID' | 'ONE_WAY' | 'VELVET' | 'PLAID' | 'STRIPES';
+export type MarkerPackingMode = 'BOX' | 'TRUE_SHAPE';
 
 export interface MarkerPieceInput {
   id: string;
@@ -54,6 +55,7 @@ export interface MarkerNestingInput {
   boltWidthCm: number;
   fabricLayout?: MarkerFabricLayout;
   fabricPattern?: MarkerFabricPattern;
+  packingMode?: MarkerPackingMode;
   gapCm?: number;
 }
 
@@ -67,10 +69,15 @@ export interface MarkerNestingResult {
   usableWidthMm: number;
   fabricLayout: MarkerFabricLayout;
   fabricPattern: MarkerFabricPattern;
+  packingMode: MarkerPackingMode;
   allowRotation180: boolean;
   markerLengthMm: number;
   markerLengthCm: number;
   markerLengthMeters: number;
+  /** Box-mode length comparison in cm (populated in TRUE_SHAPE mode) */
+  boxMarkerLengthCm?: number;
+  /** Fabric saved (cm) relative to rectangular box packing */
+  savedCmVsBox?: number;
   pieceAreaMm2: number;
   fabricAreaMm2: number;
   utilizationPercent: number;
@@ -219,6 +226,113 @@ export function extractMultiSizeNestingPieces(
   return allPieces;
 }
 
+function pointInPoly(px: number, py: number, poly: Array<{ x: number; y: number }>): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointToSegDist(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function segmentsIntersect(
+  a1: { x: number; y: number },
+  a2: { x: number; y: number },
+  b1: { x: number; y: number },
+  b2: { x: number; y: number }
+): boolean {
+  const cross = (o: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) =>
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const d1 = cross(b1, b2, a1);
+  const d2 = cross(b1, b2, a2);
+  const d3 = cross(a1, a2, b1);
+  const d4 = cross(a1, a2, b2);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+/**
+ * Exact polygon-vs-polygon overlap test (used in TRUE_SHAPE manual nesting validation).
+ */
+export function polygonsOverlapExact(
+  polyA: Array<{ x: number; y: number }>,
+  polyB: Array<{ x: number; y: number }>
+): boolean {
+  if (polyA.length < 3 || polyB.length < 3) return false;
+  for (let i = 0; i < polyA.length; i++) {
+    const a1 = polyA[i];
+    const a2 = polyA[(i + 1) % polyA.length];
+    for (let j = 0; j < polyB.length; j++) {
+      const b1 = polyB[j];
+      const b2 = polyB[(j + 1) % polyB.length];
+      if (segmentsIntersect(a1, a2, b1, b2)) return true;
+    }
+  }
+  if (pointInPoly(polyA[0].x, polyA[0].y, polyB)) return true;
+  if (pointInPoly(polyB[0].x, polyB[0].y, polyA)) return true;
+  return false;
+}
+
+interface RasterMask {
+  cols: number;
+  rows: number;
+  cells: Int32Array; // interleaved [cx, cy, ...] occupied cells
+}
+
+function rasterizePolygonMask(
+  poly: Array<{ x: number; y: number }>,
+  widthMm: number,
+  heightMm: number,
+  cellMm: number,
+  padMm: number
+): RasterMask {
+  const cols = Math.max(1, Math.ceil(widthMm / cellMm));
+  const rows = Math.max(1, Math.ceil(heightMm / cellMm));
+  const occ: number[] = [];
+
+  for (let gy = 0; gy < rows; gy++) {
+    const cy = (gy + 0.5) * cellMm;
+    for (let gx = 0; gx < cols; gx++) {
+      const cx = (gx + 0.5) * cellMm;
+      let hit = pointInPoly(cx, cy, poly);
+      if (!hit && padMm > 0) {
+        for (let i = 0; i < poly.length; i++) {
+          const p1 = poly[i];
+          const p2 = poly[(i + 1) % poly.length];
+          if (pointToSegDist(cx, cy, p1.x, p1.y, p2.x, p2.y) <= padMm) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit) {
+        occ.push(gx, gy);
+      }
+    }
+  }
+
+  return { cols, rows, cells: Int32Array.from(occ) };
+}
+
 /**
  * Recomputes live marker length, utilization, and pairwise overlap detection
  * after a user manually drags or flips pieces on the fabric bolt.
@@ -226,7 +340,8 @@ export function extractMultiSizeNestingPieces(
 export function recomputeManualMarkerStats(
   placedPieces: PlacedMarkerPiece[],
   boltWidthCm: number,
-  fabricLayout: MarkerFabricLayout = 'FOLDED'
+  fabricLayout: MarkerFabricLayout = 'FOLDED',
+  packingMode: MarkerPackingMode = 'BOX'
 ): {
   markerLengthMm: number;
   markerLengthCm: number;
@@ -249,7 +364,14 @@ export function recomputeManualMarkerStats(
 
     for (let j = i + 1; j < placedPieces.length; j++) {
       const b = placedPieces[j];
-      if (rectsOverlap(a.xMm, a.yMm, a.widthMm, a.heightMm, b.xMm, b.yMm, b.widthMm, b.heightMm, 0)) {
+      const boxHit = rectsOverlap(a.xMm, a.yMm, a.widthMm, a.heightMm, b.xMm, b.yMm, b.widthMm, b.heightMm, 0);
+      if (!boxHit) continue;
+      if (packingMode === 'TRUE_SHAPE') {
+        if (polygonsOverlapExact(a.polygon, b.polygon)) {
+          overlapSet.add(a.id);
+          overlapSet.add(b.id);
+        }
+      } else {
         overlapSet.add(a.id);
         overlapSet.add(b.id);
       }
@@ -299,6 +421,7 @@ export function computeMarkerNesting(input: MarkerNestingInput): MarkerNestingRe
   const boltWidthCm = Math.max(60, Number(input.boltWidthCm) || 150);
   const fabricLayout: MarkerFabricLayout = input.fabricLayout || 'FOLDED';
   const fabricPattern: MarkerFabricPattern = input.fabricPattern || 'SOLID';
+  const packingMode: MarkerPackingMode = input.packingMode || 'BOX';
   const gapMm = Math.max(0, Number(input.gapCm ?? 1.0) * 10);
   const selvedgeMarginMm = fabricLayout === 'FOLDED' ? 15 : 20;
 
@@ -461,10 +584,136 @@ export function computeMarkerNesting(input: MarkerNestingInput): MarkerNestingRe
     }
   }
 
-  const markerLengthMm = Math.max(200, Math.ceil(maxEndX + 20));
+  const boxMarkerLengthMm = Math.max(200, Math.ceil(maxEndX + 20));
+  let finalPlacedPieces = placedPieces;
+  let finalMaxEndX = maxEndX;
+
+  // True-Shape Occupancy-Grid Nesting (interlocks concave curves, armholes, flares, sleeves)
+  if (packingMode === 'TRUE_SHAPE' && normalizedPieces.length > 0) {
+    const cellMm = 14;
+    const gridRows = Math.max(10, Math.floor(usableWidthMm / cellMm));
+    const maxColsBudget = Math.max(
+      40,
+      Math.ceil((normalizedPieces.reduce((s, p) => s + p.widthMm, 0) + 400) / cellMm)
+    );
+    const board = new Uint8Array(gridRows * maxColsBudget);
+    const tsPlaced: PlacedMarkerPiece[] = [];
+    const tsSorted = [...normalizedPieces].sort((a, b) => b.areaMm2 - a.areaMm2);
+    let tsMaxEndX = 0;
+    let curMaxCol = 0;
+
+    const canPlace = (mask: RasterMask, gx0: number, gy0: number): boolean => {
+      if (gx0 + mask.cols >= maxColsBudget) return false;
+      if (gy0 + mask.rows > gridRows) return false;
+      for (let i = 0; i < mask.cells.length; i += 2) {
+        const idx = (gy0 + mask.cells[i + 1]) * maxColsBudget + (gx0 + mask.cells[i]);
+        if (board[idx]) return false;
+      }
+      return true;
+    };
+
+    const commitMask = (mask: RasterMask, gx0: number, gy0: number) => {
+      for (let i = 0; i < mask.cells.length; i += 2) {
+        const gx = gx0 + mask.cells[i];
+        const gy = gy0 + mask.cells[i + 1];
+        if (gy >= 0 && gy < gridRows && gx >= 0 && gx < maxColsBudget) {
+          board[gy * maxColsBudget + gx] = 1;
+        }
+      }
+    };
+
+    const padMm = gapMm * 0.5 + cellMm * 0.42;
+
+    for (const piece of tsSorted) {
+      const poly0 = piece.polygon;
+      const mask0 = rasterizePolygonMask(poly0, piece.widthMm, piece.heightMm, cellMm, padMm);
+      const poly180 = allowRotation180
+        ? piece.polygon.map((pt) => ({ x: piece.widthMm - pt.x, y: piece.heightMm - pt.y }))
+        : null;
+      const mask180 = poly180
+        ? rasterizePolygonMask(poly180, piece.widthMm, piece.heightMm, cellMm, padMm)
+        : null;
+
+      const fitsBolt = mask0.rows <= gridRows;
+      let bestGx = curMaxCol + 1;
+      let bestGy = 0;
+      let bestRotated = false;
+      let bestScore = Infinity;
+
+      const variants: Array<{ mask: RasterMask; rotated: boolean }> = [{ mask: mask0, rotated: false }];
+      if (mask180) variants.push({ mask: mask180, rotated: true });
+
+      if (fitsBolt) {
+        const maxScanX = Math.min(maxColsBudget - 1, curMaxCol + 3);
+        for (const variant of variants) {
+          const maxGy = gridRows - variant.mask.rows;
+          for (let gx = 0; gx <= maxScanX; gx++) {
+            const projMaxCol = Math.max(curMaxCol, gx + variant.mask.cols);
+            const optimisticScore = projMaxCol * 10000 + gx * 12;
+            if (optimisticScore >= bestScore) continue;
+            for (let gy = 0; gy <= maxGy; gy++) {
+              if (!canPlace(variant.mask, gx, gy)) continue;
+              const score = projMaxCol * 10000 + gx * 12 + gy;
+              if (score < bestScore) {
+                bestScore = score;
+                bestGx = gx;
+                bestGy = gy;
+                bestRotated = variant.rotated;
+              }
+              break; // first valid top row at this gx minimizes gy
+            }
+          }
+        }
+      }
+
+      const chosenMask = bestRotated && mask180 ? mask180 : mask0;
+      const chosenPoly = bestRotated && poly180 ? poly180 : poly0;
+
+      if (fitsBolt && canPlace(chosenMask, bestGx, bestGy)) {
+        commitMask(chosenMask, bestGx, bestGy);
+      }
+
+      const px = 10 + bestGx * cellMm;
+      const py = offsetStartY + bestGy * cellMm;
+      const gPadX = Math.min(piece.widthMm * 0.18, 45);
+      const grainY = py + piece.heightMm / 2;
+
+      tsPlaced.push({
+        id: piece.id,
+        label: piece.label,
+        xMm: Number(px.toFixed(1)),
+        yMm: Number(py.toFixed(1)),
+        widthMm: Number(piece.widthMm.toFixed(1)),
+        heightMm: Number(piece.heightMm.toFixed(1)),
+        rotated180: bestRotated,
+        isMirroredCopy: Boolean(piece.isMirroredCopy),
+        polygon: chosenPoly.map((pt) => ({ x: px + pt.x, y: py + pt.y })),
+        areaMm2: Math.round(piece.areaMm2),
+        grainline: {
+          x1: px + gPadX,
+          y1: grainY,
+          x2: px + piece.widthMm - gPadX,
+          y2: grainY,
+        },
+      });
+
+      curMaxCol = Math.max(curMaxCol, bestGx + chosenMask.cols);
+      if (px + piece.widthMm > tsMaxEndX) tsMaxEndX = px + piece.widthMm;
+    }
+
+    // Only keep True-Shape result when it is valid and strictly <= box layout length (fallback safe)
+    if (tsMaxEndX <= maxEndX + 20) {
+      finalPlacedPieces = tsPlaced;
+      finalMaxEndX = tsMaxEndX;
+    }
+  }
+
+  const markerLengthMm = Math.max(200, Math.ceil(finalMaxEndX + 20));
   const markerLengthCm = Number((markerLengthMm / 10).toFixed(1));
+  const boxMarkerLengthCm = Number((boxMarkerLengthMm / 10).toFixed(1));
+  const savedCmVsBox = Number(Math.max(0, boxMarkerLengthCm - markerLengthCm).toFixed(1));
   const markerLengthMeters = Number((markerLengthMm / 1000).toFixed(2));
-  const pieceAreaMm2 = placedPieces.reduce((sum, p) => sum + p.areaMm2, 0);
+  const pieceAreaMm2 = finalPlacedPieces.reduce((sum, p) => sum + p.areaMm2, 0);
   const fabricAreaMm2 = Math.max(1, markerLengthMm * effectiveBoltHeightMm);
   const utilizationPercent = Number(
     Math.min(100, Math.max(0, (pieceAreaMm2 / fabricAreaMm2) * 100)).toFixed(1)
@@ -478,15 +727,18 @@ export function computeMarkerNesting(input: MarkerNestingInput): MarkerNestingRe
     usableWidthMm,
     fabricLayout,
     fabricPattern,
+    packingMode,
     allowRotation180,
     markerLengthMm,
     markerLengthCm,
     markerLengthMeters,
+    boxMarkerLengthCm: packingMode === 'TRUE_SHAPE' ? boxMarkerLengthCm : undefined,
+    savedCmVsBox: packingMode === 'TRUE_SHAPE' ? savedCmVsBox : undefined,
     pieceAreaMm2,
     fabricAreaMm2,
     utilizationPercent,
     wastagePercent,
-    placedPieces,
+    placedPieces: finalPlacedPieces,
     overflowWarningFa,
   };
 }

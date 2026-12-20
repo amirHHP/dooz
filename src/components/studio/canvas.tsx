@@ -16,9 +16,20 @@ import {
   Move,
   Hand,
   RotateCcw,
+  PenTool,
+  Spline,
+  Trash2,
 } from 'lucide-react';
 import { calculateA4Tiling, computePatternBounds, sampleSvgPath } from '@/lib/drafting';
 import { getGradingRulesTable, type GradedSizeLayer } from '@/lib/drafting/grading';
+import {
+  extractContourNodeOverlay,
+  moveContourAnchor,
+  moveContourHandle,
+  promoteLineSegmentToCurve,
+  type CustomDrawnLine,
+  type CustomLineKind,
+} from '@/lib/drafting/node-editor';
 import { PatternGeometry } from '@/types/drafting';
 import { toPersianDigits } from '@/lib/format';
 import { resolvePointLabel, StudioMode } from './constants';
@@ -37,6 +48,13 @@ export interface StudioCanvasProps {
   gradingLayers?: GradedSizeLayer[];
   gradingGirthStepCm?: number;
   onChangeGradingGirthStep?: (stepCm: number) => void;
+  onUpdateContour?: (contourIdx: number, nextPath: string) => void;
+  onResetCustomContours?: () => void;
+  hasCustomContours?: boolean;
+  customLines?: CustomDrawnLine[];
+  onAddCustomLine?: (line: CustomDrawnLine) => void;
+  onRemoveCustomLine?: (id: string) => void;
+  onClearCustomLines?: () => void;
 }
 
 type InspectedItem =
@@ -95,6 +113,13 @@ export function StudioCanvas({
   gradingLayers = [],
   gradingGirthStepCm = 4,
   onChangeGradingGirthStep,
+  onUpdateContour,
+  onResetCustomContours,
+  hasCustomContours = false,
+  customLines = [],
+  onAddCustomLine,
+  onRemoveCustomLine,
+  onClearCustomLines,
 }: StudioCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -103,14 +128,25 @@ export function StudioCanvas({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
 
-  // Interactive CAD Tool Mode: PAN / MEASURE (2-pt snap ruler) / MOVE_PIECE
-  const [canvasTool, setCanvasTool] = useState<'PAN' | 'MEASURE' | 'MOVE_PIECE'>('PAN');
+  // Interactive CAD Tool Mode: PAN / EDIT_NODES / DRAW_LINE / MEASURE / MOVE_PIECE
+  const [canvasTool, setCanvasTool] = useState<
+    'PAN' | 'EDIT_NODES' | 'DRAW_LINE' | 'MEASURE' | 'MOVE_PIECE'
+  >('PAN');
   const [measureA, setMeasureA] = useState<{ x: number; y: number; snapped?: boolean } | null>(null);
   const [measureB, setMeasureB] = useState<{ x: number; y: number; snapped?: boolean } | null>(null);
   const [measurePinned, setMeasurePinned] = useState(false);
+  const [drawLineKind, setDrawLineKind] = useState<CustomLineKind>('INTERNAL');
+  const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
+  const [drawCursor, setDrawCursor] = useState<{ x: number; y: number } | null>(null);
   const [snapPreview, setSnapPreview] = useState<{ x: number; y: number } | null>(null);
   const [pieceOffsets, setPieceOffsets] = useState<Record<number, { dx: number; dy: number }>>({});
   const [showGradingTable, setShowGradingTable] = useState(false);
+  const nodeDragRef = useRef<{
+    contourIdx: number;
+    segIdx: number;
+    kind: 'ANCHOR' | 'HANDLE';
+    handleKey?: 'c1' | 'c2';
+  } | null>(null);
   const pieceDragRef = useRef<{
     idx: number;
     startClientX: number;
@@ -181,7 +217,7 @@ export function StudioCanvas({
     setPan({ x: 0, y: 0 });
   }, []);
 
-  // Reset inspector selection & piece offsets when block or mode changes
+  // Reset inspector selection & transient tool anchors when block or mode changes
   useEffect(() => {
     setPinnedItem(null);
     setHoveredItem(null);
@@ -189,6 +225,8 @@ export function StudioCanvas({
     setMeasureA(null);
     setMeasureB(null);
     setMeasurePinned(false);
+    setDrawStart(null);
+    setDrawCursor(null);
   }, [draftResult?.blockType, studioMode]);
 
   const points = draftResult?.points || {};
@@ -307,6 +345,36 @@ export function StudioCanvas({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
 
+    if (canvasTool === 'DRAW_LINE') {
+      const raw = clientToSvgMm(e.clientX, e.clientY);
+      const snapped = snapPointToVertex(raw.x, raw.y, raw.scale);
+      if (!drawStart) {
+        setDrawStart({ x: snapped.x, y: snapped.y });
+        setDrawCursor({ x: snapped.x, y: snapped.y });
+      } else {
+        const len = Math.hypot(snapped.x - drawStart.x, snapped.y - drawStart.y);
+        if (len >= 5 && onAddCustomLine) {
+          onAddCustomLine({
+            id: `cl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            x1: Number(drawStart.x.toFixed(1)),
+            y1: Number(drawStart.y.toFixed(1)),
+            x2: Number(snapped.x.toFixed(1)),
+            y2: Number(snapped.y.toFixed(1)),
+            kind: drawLineKind,
+            label:
+              drawLineKind === 'CUT'
+                ? 'خط برش / چاک'
+                : drawLineKind === 'FOLD'
+                ? 'خط تا / پیلی'
+                : 'خط طراحی داخلی',
+          });
+        }
+        setDrawStart(null);
+        setDrawCursor(null);
+      }
+      return;
+    }
+
     if (canvasTool === 'MEASURE') {
       const raw = clientToSvgMm(e.clientX, e.clientY);
       const snapped = snapPointToVertex(raw.x, raw.y, raw.scale);
@@ -342,6 +410,20 @@ export function StudioCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (nodeDragRef.current && onUpdateContour) {
+      const nd = nodeDragRef.current;
+      const dStr = draftResult?.contours?.[nd.contourIdx];
+      if (dStr) {
+        const raw = clientToSvgMm(e.clientX, e.clientY);
+        const updated =
+          nd.kind === 'ANCHOR'
+            ? moveContourAnchor(dStr, nd.segIdx, raw.x, raw.y)
+            : moveContourHandle(dStr, nd.segIdx, nd.handleKey || 'c1', raw.x, raw.y);
+        onUpdateContour(nd.contourIdx, updated);
+      }
+      return;
+    }
+
     if (pieceDragRef.current) {
       const pd = pieceDragRef.current;
       const dxMm = (e.clientX - pd.startClientX) * pd.mmPerPx;
@@ -350,6 +432,16 @@ export function StudioCanvas({
         ...prev,
         [pd.idx]: { dx: pd.startDx + dxMm, dy: pd.startDy + dyMm },
       }));
+      return;
+    }
+
+    if (canvasTool === 'DRAW_LINE') {
+      const raw = clientToSvgMm(e.clientX, e.clientY);
+      const snapped = snapPointToVertex(raw.x, raw.y, raw.scale);
+      setSnapPreview(snapped.snapped ? { x: snapped.x, y: snapped.y } : null);
+      if (drawStart) {
+        setDrawCursor({ x: snapped.x, y: snapped.y });
+      }
       return;
     }
 
@@ -380,6 +472,10 @@ export function StudioCanvas({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (nodeDragRef.current) {
+      nodeDragRef.current = null;
+      return;
+    }
     if (pieceDragRef.current) {
       pieceDragRef.current = null;
       return;
@@ -795,6 +891,11 @@ export function StudioCanvas({
     e.stopPropagation();
   };
 
+  const nodeOverlays = useMemo(() => {
+    if (canvasTool !== 'EDIT_NODES' || !Array.isArray(draftResult?.contours)) return [];
+    return draftResult.contours.map((d, idx) => extractContourNodeOverlay(d, idx));
+  }, [canvasTool, draftResult?.contours]);
+
   return (
     <div
       ref={containerRef}
@@ -803,7 +904,7 @@ export function StudioCanvas({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       className={`relative w-full h-[520px] sm:h-[620px] bg-slate-50 dark:bg-slate-950 rounded-2xl border overflow-hidden select-none touch-none shadow-inner ${
-        canvasTool === 'MEASURE'
+        canvasTool === 'MEASURE' || canvasTool === 'DRAW_LINE'
           ? 'cursor-crosshair'
           : isDragging
           ? 'cursor-grabbing'
@@ -816,7 +917,7 @@ export function StudioCanvas({
         className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
       >
         <div className="flex flex-wrap items-center gap-1 bg-background/92 backdrop-blur border rounded-xl p-1.5 shadow-md pointer-events-auto">
-          {/* CAD Tool Mode Selector (Pan / Tape Measure / Move Piece) */}
+          {/* CAD Tool Mode Selector (Pan / Edit Nodes / Draw Line / Tape Measure / Move Piece) */}
           <div className="inline-flex items-center rounded-lg bg-muted/70 p-0.5 ml-1">
             <button
               type="button"
@@ -831,6 +932,40 @@ export function StudioCanvas({
               <Hand className="h-3.5 w-3.5" />
               <span className="hidden lg:inline">نمایش</span>
             </button>
+            {onUpdateContour && (
+              <button
+                type="button"
+                onClick={() => setCanvasTool('EDIT_NODES')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                  canvasTool === 'EDIT_NODES'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                title="ویرایش مستقیم گره‌ها و دستگیره منحنی Bézier (دبل‌کلیک روی خط صاف = منحنی)"
+              >
+                <Spline className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">گره</span>
+              </button>
+            )}
+            {onAddCustomLine && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCanvasTool('DRAW_LINE');
+                  setDrawStart(null);
+                  setDrawCursor(null);
+                }}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                  canvasTool === 'DRAW_LINE'
+                    ? 'bg-rose-600 text-white shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                title="رسم خط جدید (طراحی داخلی / برش و چاک / خط تا)"
+              >
+                <PenTool className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">خط</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -863,6 +998,18 @@ export function StudioCanvas({
               <span className="hidden lg:inline">جابه‌جایی</span>
             </button>
           </div>
+
+          {hasCustomContours && onResetCustomContours && (
+            <button
+              type="button"
+              onClick={onResetCustomContours}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold"
+              title="بازنشانی ویرایش دستی گره‌ها به حالت پارامتریک"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>بازنشانی گره</span>
+            </button>
+          )}
 
           {hasPieceOffsets && (
             <button
@@ -1003,6 +1150,56 @@ export function StudioCanvas({
             </>
           )}
         </div>
+        {/* Floating Draw-Line Type Picker & Active Drawn Lines Manager */}
+        {(canvasTool === 'DRAW_LINE' || customLines.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 bg-background/95 backdrop-blur border rounded-xl px-2.5 py-1.5 shadow-md pointer-events-auto text-[10px] font-bold">
+            {canvasTool === 'DRAW_LINE' && (
+              <>
+                <span className="text-muted-foreground">نوع خط:</span>
+                {(
+                  [
+                    { id: 'INTERNAL', label: 'طراحی داخلی' },
+                    { id: 'CUT', label: 'برش / چاک' },
+                    { id: 'FOLD', label: 'خط تا / پیلی' },
+                  ] as Array<{ id: CustomLineKind; label: string }>
+                ).map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setDrawLineKind(k.id)}
+                    className={`px-2 py-0.5 rounded-md border ${
+                      drawLineKind === k.id
+                        ? k.id === 'CUT'
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : k.id === 'FOLD'
+                          ? 'bg-teal-600 text-white border-teal-600'
+                          : 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-muted text-foreground'
+                    }`}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </>
+            )}
+            {customLines.length > 0 && (
+              <div className="flex items-center gap-1 border-r pr-1.5 mr-0.5">
+                <span className="text-muted-foreground">خطوط افزوده: {toPersianDigits(customLines.length)}</span>
+                {onClearCustomLines && (
+                  <button
+                    type="button"
+                    onClick={onClearCustomLines}
+                    className="inline-flex items-center gap-0.5 text-rose-600 hover:underline px-1"
+                    title="حذف همه خطوط افزوده"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>حذف</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Sleek Corner Inspector Pill (Shows formula/details on hover or click) */}
@@ -1911,7 +2108,7 @@ export function StudioCanvas({
           })}
 
         {/* Layer 11: Interactive Two-Point CAD Tape Measure Overlay */}
-        {canvasTool === 'MEASURE' && snapPreview && (
+        {(canvasTool === 'MEASURE' || canvasTool === 'DRAW_LINE') && snapPreview && (
           <circle
             cx={snapPreview.x}
             cy={snapPreview.y}
@@ -1922,6 +2119,167 @@ export function StudioCanvas({
             className="pointer-events-none"
           />
         )}
+
+        {/* Layer 11.2: Rendered Custom Drawn Style/Cut/Fold Lines */}
+        {customLines.length > 0 && (
+          <g id="layer-custom-drawn-lines">
+            {customLines.map((ln) => {
+              const color =
+                ln.kind === 'CUT'
+                  ? '#be123c'
+                  : ln.kind === 'FOLD'
+                  ? '#0f766e'
+                  : '#4f46e5';
+              const dash = ln.kind === 'CUT' ? undefined : '7 4';
+              return (
+                <g key={ln.id}>
+                  <line
+                    x1={ln.x1}
+                    y1={ln.y1}
+                    x2={ln.x2}
+                    y2={ln.y2}
+                    stroke={color}
+                    strokeWidth={(ln.kind === 'CUT' ? 2.1 : 1.5) * strokeUnit}
+                    strokeDasharray={dash}
+                  />
+                  {onRemoveCustomLine && canvasTool === 'DRAW_LINE' && (
+                    <circle
+                      cx={(ln.x1 + ln.x2) / 2}
+                      cy={(ln.y1 + ln.y2) / 2}
+                      r={5.5 * uiScale}
+                      fill="#ffffff"
+                      stroke="#e11d48"
+                      strokeWidth={1.2 * strokeUnit}
+                      className="cursor-pointer"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onRemoveCustomLine(ln.id);
+                      }}
+                    >
+                      <title>کلیک برای حذف این خط</title>
+                    </circle>
+                  )}
+                </g>
+              );
+            })}
+          </g>
+        )}
+
+        {/* Layer 11.3: Live Draw-Line Preview */}
+        {canvasTool === 'DRAW_LINE' && drawStart && drawCursor && (
+          <line
+            x1={drawStart.x}
+            y1={drawStart.y}
+            x2={drawCursor.x}
+            y2={drawCursor.y}
+            stroke={
+              drawLineKind === 'CUT'
+                ? '#be123c'
+                : drawLineKind === 'FOLD'
+                ? '#0f766e'
+                : '#4f46e5'
+            }
+            strokeWidth={1.8 * strokeUnit}
+            strokeDasharray="6 3"
+            className="pointer-events-none"
+          />
+        )}
+
+        {/* Layer 11.5: Direct Bézier Node & Control Handle Editor Overlay */}
+        {canvasTool === 'EDIT_NODES' && onUpdateContour && (
+          <g id="layer-node-editor">
+            {nodeOverlays.map((ov) => (
+              <g key={`ov-${ov.contourIdx}`}>
+                {/* Double-click any straight segment to promote L -> C Bezier curve */}
+                {ov.straightSegments.map((s) => (
+                  <line
+                    key={`st-${ov.contourIdx}-${s.segIdx}`}
+                    x1={s.x1}
+                    y1={s.y1}
+                    x2={s.x2}
+                    y2={s.y2}
+                    stroke="transparent"
+                    strokeWidth={12 * strokeUnit}
+                    className="cursor-copy"
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      const dStr = draftResult?.contours?.[ov.contourIdx];
+                      if (dStr) {
+                        onUpdateContour(
+                          ov.contourIdx,
+                          promoteLineSegmentToCurve(dStr, s.segIdx)
+                        );
+                      }
+                    }}
+                  >
+                    <title>دبل‌کلیک برای تبدیل خط صاف به منحنی Bézier</title>
+                  </line>
+                ))}
+
+                {/* Tangent stem lines & draggable curve handles */}
+                {ov.handles.map((h) => (
+                  <g key={`hd-${ov.contourIdx}-${h.segIdx}-${h.handleKey}`}>
+                    <line
+                      x1={h.anchorX}
+                      y1={h.anchorY}
+                      x2={h.x}
+                      y2={h.y}
+                      stroke="#6366f1"
+                      strokeWidth={0.85 * strokeUnit}
+                      strokeDasharray="3 2"
+                      pointerEvents="none"
+                    />
+                    <circle
+                      cx={h.x}
+                      cy={h.y}
+                      r={4.2 * uiScale}
+                      fill="#ffffff"
+                      stroke="#4f46e5"
+                      strokeWidth={1.3 * strokeUnit}
+                      className="cursor-move"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        nodeDragRef.current = {
+                          contourIdx: ov.contourIdx,
+                          segIdx: h.segIdx,
+                          kind: 'HANDLE',
+                          handleKey: h.handleKey,
+                        };
+                      }}
+                    >
+                      <title>دستگیره منحنی Bézier — بکشید</title>
+                    </circle>
+                  </g>
+                ))}
+
+                {/* Draggable anchor vertices */}
+                {ov.anchors.map((a) => (
+                  <circle
+                    key={`an-${ov.contourIdx}-${a.segIdx}`}
+                    cx={a.x}
+                    cy={a.y}
+                    r={4.8 * uiScale}
+                    fill="#0f766e"
+                    stroke="#ffffff"
+                    strokeWidth={1.2 * strokeUnit}
+                    className="cursor-move"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      nodeDragRef.current = {
+                        contourIdx: ov.contourIdx,
+                        segIdx: a.segIdx,
+                        kind: 'ANCHOR',
+                      };
+                    }}
+                  >
+                    <title>گره الگو — برای تغییر شکل بکشید</title>
+                  </circle>
+                ))}
+              </g>
+            ))}
+          </g>
+        )}
+
         {canvasTool === 'MEASURE' && measureA && measureB && (
           <g id="layer-tape-measure" className="pointer-events-none">
             <line

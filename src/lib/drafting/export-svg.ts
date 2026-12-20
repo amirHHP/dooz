@@ -38,10 +38,40 @@ export function generatePatternSvg(draftResult: any): string {
     ? draftResult.constructionLines
         .map((line: any) => {
           if (!line?.from || !line?.to) return '';
-          const dash =
-            line.type === 'frame' ? '4,4' : line.type === 'axis' ? '6,3' : '3,3';
-          const stroke = line.type === 'frame' ? '#94A3B8' : line.type === 'axis' ? '#64748B' : '#CBD5E1';
-          const width = line.type === 'frame' ? '0.45' : line.type === 'axis' ? '0.4' : '0.3';
+          const isCustomCut = line.customKind === 'CUT';
+          const isCustomFold = line.customKind === 'FOLD';
+          const isCustomInternal = line.customKind === 'INTERNAL';
+          const dash = isCustomCut
+            ? 'none'
+            : isCustomFold
+            ? '6,3'
+            : isCustomInternal
+            ? '4,3'
+            : line.type === 'frame'
+            ? '4,4'
+            : line.type === 'axis'
+            ? '6,3'
+            : '3,3';
+          const stroke = isCustomCut
+            ? '#BE123C'
+            : isCustomFold
+            ? '#0F766E'
+            : isCustomInternal
+            ? '#4F46E5'
+            : line.type === 'frame'
+            ? '#94A3B8'
+            : line.type === 'axis'
+            ? '#64748B'
+            : '#CBD5E1';
+          const width = isCustomCut
+            ? '0.9'
+            : isCustomFold || isCustomInternal
+            ? '0.65'
+            : line.type === 'frame'
+            ? '0.45'
+            : line.type === 'axis'
+            ? '0.4'
+            : '0.3';
           const mx = (line.from.x + line.to.x) / 2;
           const my = (line.from.y + line.to.y) / 2;
           const labelTag = line.label
