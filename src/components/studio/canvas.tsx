@@ -5,6 +5,7 @@ import {
   ZoomIn,
   ZoomOut,
   Maximize2,
+  Minimize2,
   Square,
   Tag,
   Layers,
@@ -55,6 +56,8 @@ export interface StudioCanvasProps {
   onAddCustomLine?: (line: CustomDrawnLine) => void;
   onRemoveCustomLine?: (id: string) => void;
   onClearCustomLines?: () => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 type InspectedItem =
@@ -120,6 +123,8 @@ export function StudioCanvas({
   onAddCustomLine,
   onRemoveCustomLine,
   onClearCustomLines,
+  isFullscreen = false,
+  onToggleFullscreen,
 }: StudioCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -903,7 +908,11 @@ export function StudioCanvas({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className={`relative w-full h-[520px] sm:h-[620px] bg-slate-50 dark:bg-slate-950 rounded-2xl border overflow-hidden select-none touch-none shadow-inner ${
+      className={`relative w-full bg-slate-50 dark:bg-slate-950 overflow-hidden select-none touch-none ${
+        isFullscreen
+          ? 'h-full rounded-none border-0 shadow-none'
+          : 'h-[520px] sm:h-[620px] rounded-2xl border shadow-inner'
+      } ${
         canvasTool === 'MEASURE' || canvasTool === 'DRAW_LINE'
           ? 'cursor-crosshair'
           : isDragging
@@ -1048,6 +1057,27 @@ export function StudioCanvas({
             <Maximize2 className="h-3.5 w-3.5 text-primary" />
             <span className="hidden sm:inline">جای‌گذاری کامل در کادر</span>
           </button>
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold transition-colors ${
+                isFullscreen
+                  ? 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900'
+                  : 'hover:bg-muted text-foreground'
+              }`}
+              title={isFullscreen ? 'خروج از تمام‌صفحه (ESC)' : 'حالت تمام‌صفحه (مدل فیگما)'}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5 text-teal-600" />
+              )}
+              <span className="hidden sm:inline">
+                {isFullscreen ? 'خروج' : 'تمام‌صفحه'}
+              </span>
+            </button>
+          )}
           <span className="text-xs font-mono font-bold px-2 text-muted-foreground border-r">
             {toPersianDigits(Math.round(zoom * 100))}%
           </span>

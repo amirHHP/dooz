@@ -94,6 +94,7 @@ export interface StudioSidebarProps {
   onPublishClick?: () => void;
   onExport: (format: 'A4_PDF' | 'A0_PDF' | 'SVG' | 'DXF') => Promise<void>;
   isExporting?: boolean;
+  isFullscreen?: boolean;
 }
 
 interface MeasurementFieldConfig {
@@ -222,6 +223,7 @@ export function StudioSidebar({
   onPublishClick,
   onExport,
   isExporting = false,
+  isFullscreen = false,
 }: StudioSidebarProps) {
   // Streamlined 3-Step Visual Workflow Tabs
   const [activeTab, setActiveTab] = useState<'SETUP' | 'SHAPE' | 'OUTPUT'>('SETUP');
@@ -297,7 +299,13 @@ export function StudioSidebar({
   const effectiveSeparate = isCutReady ? true : separatePieces;
 
   return (
-    <aside className="w-full lg:w-[390px] shrink-0 rounded-2xl border bg-card p-3.5 sm:p-4 shadow-sm space-y-4">
+    <aside
+      className={
+        isFullscreen
+          ? 'w-[340px] xl:w-[370px] h-full overflow-y-auto shrink-0 border-r bg-card p-3.5 space-y-4'
+          : 'w-full lg:w-[390px] shrink-0 rounded-2xl border bg-card p-3.5 sm:p-4 shadow-sm space-y-4'
+      }
+    >
       {/* 3 Simple Guided Step Tabs */}
       <div className="grid grid-cols-3 gap-1 bg-muted/60 p-1 rounded-xl text-[11px] font-bold text-center">
         <button
